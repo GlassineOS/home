@@ -178,6 +178,10 @@ static void failed_book(struct zygote *z)
 
 int main(void)
 {
+	if (!thumb_confinement_available()) { /* Home makes no cover without it, so there is nothing to show */
+		printf("test_covers: no Landlock on this kernel: skipped\n");
+		return 0;
+	}
 	setup();
 	struct zygote z;
 	if (!zygote_start(&z)) {
