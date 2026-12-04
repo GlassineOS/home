@@ -641,6 +641,42 @@ static bool select_card(struct home *h, int card)
 	return tap_ab(h, A_FLEX, UI_FLEX_SELECT, g);
 }
 
+/* the gap between the boxes of two neighbouring widgets, from the library's own list of gaps */
+static bool gap_between(const struct home *h, int ca, int cb, UiFlexGapZone *out)
+{
+	int ia = grid_of(h, ca), ib = grid_of(h, cb);
+	if (ia < 0 || ib < 0)
+		return false;
+	const UiFlexPlaced *a = &h->arr->grid.p[ia], *b = &h->arr->grid.p[ib];
+	UiFlexGapZone z[UI_FLEX_MAX * 2];
+	int n = ui_flex_gaps(&h->arr->a, &h->arr->grid, z, UI_FLEX_MAX * 2);
+	for (int i = 0; i < n; i++) {
+		double c = z[i].vertical ? (a->x < b->x ? (a->x + a->w + b->x) / 2 : (b->x + b->w + a->x) / 2)
+					 : (a->y < b->y ? (a->y + a->h + b->y) / 2 : (b->y + b->h + a->y) / 2);
+		if (fabs(c - z[i].c) < 1.5 && (z[i].vertical ? a->x != b->x : a->y != b->y)) {
+			*out = z[i];
+			return true;
+		}
+	}
+	return false;
+}
+
+/* a finger on the gap, taken delta px along its axis in steps (positive: right or down), lifted there; returns whether
+ * the press started a gap drag */
+static bool drag_gap(struct home *h, const UiFlexGapZone *z, double delta, int steps)
+{
+	double mid = (z->c0 + z->c1) / 2;
+	double x = h->arr->ox + (z->vertical ? z->c : mid), y = h->arr->oy + (z->vertical ? mid : z->c);
+	home_press(h, x, y);
+	bool ok = h->dragging && h->arr->a.drag == UI_FLEX_DRAG_GAP;
+	for (int k = 1; k <= steps; k++)
+		home_motion(h, x + (z->vertical ? delta * k / steps : 0), y + (z->vertical ? 0 : delta * k / steps));
+	home_paint(h, true);
+	home_release(h, x + (z->vertical ? delta : 0), y + (z->vertical ? 0 : delta));
+	home_tick(h);
+	return ok;
+}
+
 /* removes the card at i, as Arrange's Remove does (nothing is written until Done) */
 static void remove_card(struct home *h, int i, char *d, size_t n)
 {
@@ -737,7 +773,19 @@ static void boards(struct zygote *z, const char *voice, bool landscape)
 	save(&h, voice, o, "edit");
 	CHECK(select_card(&h, C_NOTES));
 	save(&h, voice, o, "edit-selected");
-	CHECK(fx(&h, UI_FLEX_MORE, -1)); /* heavier: weight 2 */
+	{
+		UiFlexGapZone gzs[UI_FLEX_MAX * 2];
+		int nz = ui_flex_gaps(&h.arr->a, &h.arr->grid, gzs, UI_FLEX_MAX * 2);
+		CHECK(nz > 0);
+		for (int i = 0; i < nz; i++) { /* the first gap that moves, dragged: divider and weights while down, once on release */
+			double mid = (gzs[i].c0 + gzs[i].c1) / 2;
+			home_press(&h, h.arr->ox + (gzs[i].vertical ? gzs[i].c : mid), h.arr->oy + (gzs[i].vertical ? mid : gzs[i].c));
+			bool moves = h.arr->a.drag == UI_FLEX_DRAG_GAP && h.arr->a.gap.pos[0] != h.arr->a.gap.pos[h.arr->a.gap.n - 1];
+			home_cancel(&h);
+			if (moves && drag_gap(&h, &gzs[i], 60, 3))
+				break;
+		}
+	}
 	save(&h, voice, o, "edit-heavier");
 	CHECK(fx(&h, UI_FLEX_TURN, -1));
 	CHECK(h.arr->a.turned);
@@ -1037,7 +1085,17 @@ static void in_flight(struct zygote *z)
 	CHECK(strcmp(before.json[C_NOTES], before.json[C_CAL]) != 0);
 	CHECK(start_run(&h, C_NOTES));
 	CHECK(select_card(&h, C_NOTES));
-	CHECK(fx(&h, UI_FLEX_AFTER, -1));
+	{ /* Notes dropped onto the far edge of Calendar (the same row or column) */
+		const UiFlexPlaced *n = &h.arr->grid.p[grid_of(&h, C_NOTES)], *c = &h.arr->grid.p[grid_of(&h, C_CAL)];
+		double fx0 = h.arr->ox + n->x + n->w / 2, fy0 = h.arr->oy + n->y + n->h / 2;
+		bool row = c->x > n->x + n->w - 1;
+		double tx = h.arr->ox + (row ? c->x + c->w - 6 : c->x + c->w / 2), ty = h.arr->oy + (row ? c->y + c->h / 2 : c->y + c->h - 6);
+		home_press(&h, fx0, fy0);
+		for (int k = 1; k <= 4; k++)
+			home_motion(&h, fx0 + (tx - fx0) * k / 4, fy0 + (ty - fy0) * k / 4);
+		home_release(&h, tx, ty);
+		home_tick(&h);
+	}
 	home_paint(&h, true);
 	loop(&h, true, 0, -1, NULL);
 	CHECK_STR(h.cards[C_NOTES].uuid, before.uuid[C_NOTES]); /* the cards keep their places in the list */
@@ -1690,7 +1748,9 @@ static void arrange(struct zygote *z)
 	CHECK(!has_fx(&h, UI_FLEX_REMOVE, -1));
 	CHECK(select_card(&h, C_NOTES));
 	CHECK_INT(arrange_selected(&h), C_NOTES);
-	CHECK(has_fx(&h, UI_FLEX_REMOVE, -1) && has_fx(&h, UI_FLEX_MORE, -1));
+	CHECK(has_fx(&h, UI_FLEX_REMOVE, -1));
+	/* the tag's settings control is there for a widget that has settings and only for one (the rest is no button) */
+	CHECK_INT(has_fx(&h, UI_FLEX_SETTINGS, -1), card_has_settings(&h, &h.cards[C_NOTES]));
 	CHECK(select_card(&h, C_READING));
 	CHECK_INT(arrange_selected(&h), C_READING);
 	CHECK(!arrange_changed(&h));
@@ -1699,25 +1759,58 @@ static void arrange(struct zygote *z)
 	CHECK(!h.edit);
 	CHECK_FILE_SAME(f0);
 
-	/* weight: the tag's + and −; nothing is written */
+	/* weight: dragging a gap, with nothing selected; nothing is written. Weights are shares: the pair's come to 10 on the
+	 * scale that gives them the most steps. A gap whose neighbours already have all they need can't move (Notes and
+	 * Calendar fill their row exactly), so the first gap the weights can move is found */
 	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
-	CHECK(select_card(&h, C_NOTES));
-	CHECK_INT(weight_of(&h, C_NOTES), 1);
-	CHECK(act(&h, A_FLEX, UI_FLEX_MORE, d, sizeof d));
-	CHECK_INT(weight_of(&h, C_NOTES), 2);
-	CHECK(strchr(d, '?') == NULL);
-	CHECK(fx(&h, UI_FLEX_LESS, -1));
-	CHECK_INT(weight_of(&h, C_NOTES), 1);
-	CHECK(fx(&h, UI_FLEX_LESS, -1)); /* the least is 1: nothing */
-	CHECK_INT(weight_of(&h, C_NOTES), 1);
+	CHECK(!h.arr->a.sel);
+	UiFlexGapZone gz[UI_FLEX_MAX * 2], g1 = { 0 };
+	int ngz = ui_flex_gaps(&h.arr->a, &h.arr->grid, gz, UI_FLEX_MAX * 2), movable = -1, still = -1;
+	for (int i = 0; i < ngz; i++) {
+		double mid = (gz[i].c0 + gz[i].c1) / 2;
+		home_press(&h, h.arr->ox + (gz[i].vertical ? gz[i].c : mid), h.arr->oy + (gz[i].vertical ? mid : gz[i].c));
+		const UiFlexGapDrag *gd = &h.arr->a.gap;
+		if (h.arr->a.drag == UI_FLEX_DRAG_GAP && gd->pos[0] != gd->pos[gd->n - 1] && movable < 0)
+			movable = i;
+		if (h.arr->a.drag == UI_FLEX_DRAG_GAP && gd->pos[0] == gd->pos[gd->n - 1] && still < 0)
+			still = i;
+		home_cancel(&h);
+	}
+	CHECK(movable >= 0 && still >= 0);
+	/* the gap that can't move: dragged, nothing changes and nothing is dirty */
+	if (still >= 0) {
+		CHECK(drag_gap(&h, &gz[still], 200, 4));
+		CHECK(!arrange_changed(&h) && !h.arr->a.dirty);
+	}
+	if (movable >= 0)
+		g1 = gz[movable];
+	/* the finger down on a gap that moves: the layout and the weights stay, the divider and weights are shown */
+	{
+		double mid = (g1.c0 + g1.c1) / 2;
+		double px = h.arr->ox + (g1.vertical ? g1.c : mid), py = h.arr->oy + (g1.vertical ? mid : g1.c);
+		home_press(&h, px, py);
+		CHECK(h.dragging && h.arr->a.drag == UI_FLEX_DRAG_GAP);
+		home_motion(&h, px + (g1.vertical ? 70 : 0), py + (g1.vertical ? 0 : 70));
+		CHECK(h.arr->a.gap.shown);
+		home_paint(&h, true);
+		CHECK_MEM(CONVERTED);
+		CHECK(!arrange_changed(&h));
+		home_cancel(&h);
+		CHECK(!h.dragging && !h.arr->a.gap.shown);
+	}
+	CHECK(drag_gap(&h, &g1, 600, 8));
+	CHECK(arrange_changed(&h) && h.arr->a.dirty);
+	CHECK(strcmp((mem_layout(&h, lay, sizeof lay), lay), CONVERTED) != 0);
 	CHECK_FILE_SAME(f0);
+	CHECK(h.arr->a.gap.shown == 0);
 
-	/* order: ‹ and › move the widget along its row */
-	CHECK(fx(&h, UI_FLEX_AFTER, -1));
-	CHECK_MEM("[[reading (calendar-next notes-recent)]*2 [favourites*2+ (package-updates sky)]*3] | [all-apps*3+ app-category*2+] | [photo-frame]");
-	CHECK_FILE_SAME(f0);
+	/* a press on a gap that doesn't move is a tap on what is under it */
+	char before_tap[2048];
+	mem_layout(&h, before_tap, sizeof before_tap);
+	CHECK(drag_gap(&h, &g1, 4, 1));
+	CHECK_MEM(before_tap);
 
-	/* the same by keys: Tab to a widget's select, Enter; Tab to the tag's ‹ and Enter */
+	/* the tag's controls are the settings control alone: by keys, Tab to the bar's Turned and Enter (the preview) */
 	int target = -1;
 	for (int t = 0; t < 80 && target < 0; t++) {
 		home_key(&h, K_TAB);
@@ -1727,17 +1820,24 @@ static void arrange(struct zygote *z)
 			if (h.hits[i].focus)
 				idx[n++] = i;
 		const struct hit *f = h.focus >= 0 && h.focus < n ? &h.hits[idx[h.focus]] : NULL;
-		if (f && f->act == A_FLEX && f->a == UI_FLEX_BEFORE)
+		if (f && f->act == A_FLEX && f->a == UI_FLEX_TURN)
 			target = h.focus;
 	}
 	CHECK(target >= 0);
-	commits_before = h.commits;
 	home_key(&h, K_ENTER);
 	home_tick(&h);
-	CHECK_INT(h.commits - commits_before, 1);
-	CHECK_MEM(CONVERTED);
-	CHECK(weight_of(&h, C_NOTES) == 1);
+	CHECK(h.arr->a.turned);
+	home_key(&h, K_ENTER);
+	home_tick(&h);
+	CHECK(!h.arr->a.turned);
 	CHECK_FILE_SAME(f0);
+	/* Cancel asks (the weights changed), Discard puts everything back; Arrange opens again on the page as it was */
+	CHECK(fx(&h, HO_CANCEL, -1));
+	CHECK(h.arr && h.arr->asking);
+	CHECK(fx(&h, HO_DISCARD, -1));
+	CHECK(!h.edit && !h.arr);
+	CHECK_MEM(CONVERTED);
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 
 	/* a drag by hand: the selected widget onto another's edge (steps: the marker follows, release drops) */
 	CHECK(select_card(&h, C_NOTES));

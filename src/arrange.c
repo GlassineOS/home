@@ -402,10 +402,6 @@ bool arrange_act(struct home *h, int op, int arg)
 		ar->notice[0] = 0;
 		ui_flex_act(&ar->a, op, arg);
 		return true;
-	case UI_FLEX_BEFORE:
-	case UI_FLEX_AFTER:
-	case UI_FLEX_LESS:
-	case UI_FLEX_MORE:
 	case UI_FLEX_TURN:
 	case UI_FLEX_GROW:
 	case UI_FLEX_LAND:
@@ -487,8 +483,8 @@ bool arrange_act(struct home *h, int op, int arg)
 int arrange_press(struct home *h, double x, double y)
 {
 	struct arrange *ar = AR(h);
-	if (!ar || !ar->a.sel || h->sheet != SHEET_NONE || ar->asking)
-		return 0;
+	if (!ar || h->sheet != SHEET_NONE || ar->asking)
+		return 0; /* a gap resizes with nothing selected; the selected widget moves */
 	return ui_flex_press(&ar->a, &ar->grid, x, y, ar->ox, ar->oy);
 }
 

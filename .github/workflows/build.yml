@@ -10,6 +10,9 @@ jobs:
         # the device is aarch64: the sandbox's syscall filter differs per architecture
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
+    env:
+      # Pinned to the ui branch with the gap-drag arranging (glassine-ui 1.7, GLASSINE_UI_FLEX_API 2); drop this line once the ui PR is merged.
+      GLASSINE_UI_REF: gap-resize
     steps:
       - uses: actions/checkout@v7
       # GlassineOS/ui (the voices and the drawing) is cloned by test/ui.sh at GLASSINE_UI_REF (main).

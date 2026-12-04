@@ -1298,7 +1298,7 @@ void home_press(struct home *h, double x, double y)
 	h->px = x;
 	h->py = y;
 	h->dragging = false;
-	/* the selected widget or its right or lower edge: a drag moves or resizes it (FR-033). A press on a
+	/* the gap between two widgets resizes them, the selected widget moves (FR-033). A press on a
 	 * control (the tag's, the bar's) is a tap. */
 	if (h->arr && h->sheet == SHEET_NONE && !h->arr->asking) {
 		const struct hit *t = h->press_hit >= 0 ? &h->hits[h->press_hit] : NULL;
@@ -1360,8 +1360,7 @@ void home_cancel(struct home *h)
 {
 	h->pressing = false;
 	if (h->dragging && h->arr) {
-		h->arr->a.drag = 0;
-		h->arr->a.drop_target = NULL;
+		ui_flex_drag_cancel(&h->arr->a);
 		h->dirty_now = true;
 	}
 	h->dragging = false;

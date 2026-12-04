@@ -717,6 +717,13 @@ static const char *item_title(const void *item, void *ud)
 	return ci >= 0 ? card_name(H, &H->cards[ci], nb, sizeof nb) : "Missing widget";
 }
 
+/* the tag's settings control only for a widget that has a settings sheet */
+static int item_options(const void *item, void *ud)
+{
+	int ci = conf_find(&H->conf, (const char *)((const UiFlexNode *)item)->item);
+	return ci >= 0 && card_has_settings(H, &H->cards[ci]);
+}
+
 static UiFlexWords WORDS;
 
 static void words_setup(void)
@@ -776,8 +783,8 @@ static void paint_page(struct rect pr)
 	cairo_restore(G.cr);
 	if (ar) {
 		/* the selection, its tag, the drop marker, the empty page and the message that it doesn't fit */
-		ui_flex_marks(&LG, &LK, &WORDS, &ar->a, &g, pr.x, pr.y, H->W, item_title, NULL, &SINK);
-		ui_flex_marks(&G, &LK, &WORDS, &ar->a, &g, pr.x, pr.y, H->W, item_title, NULL, NULL);
+		ui_flex_marks(&LG, &LK, &WORDS, &ar->a, &g, pr.x, pr.y, H->W, item_title, item_options, NULL, &SINK);
+		ui_flex_marks(&G, &LK, &WORDS, &ar->a, &g, pr.x, pr.y, H->W, item_title, item_options, NULL, NULL);
 	} else if (g.short_) {
 		/* browse: every widget at its least, clipped, and the message Arrange gives (FR-004) */
 		char t[200];
