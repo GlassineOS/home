@@ -9,6 +9,8 @@
 #include "test_home.c"
 #undef main
 
+#include <sys/time.h>
+
 #include "../src/thumb.h"
 
 static char COVERS[1400];
@@ -165,7 +167,8 @@ static void failed_book(struct zygote *z)
 
 	/* the book replaced by a good one: made now */
 	book_from("good3.epub", book);
-	sh("touch -d '+1 hour' \"%s\"", book);
+	struct timeval tv[2] = { { time(NULL) + 3600, 0 }, { time(NULL) + 3600, 0 } };
+	utimes(book, tv);
 	sh("rm -rf '%s/.cache/glassine-home'", HM);
 	begin(&h, z);
 	settle(&h);
