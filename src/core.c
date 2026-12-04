@@ -472,14 +472,26 @@ static void first_layout(struct home *h)
 {
 	if (catalog_find(&h->cat, "builtin/reading"))
 		conf_add(&h->conf, "builtin/reading", NULL);
-	/* the app widgets take what the page has left over (their manifests say grow) */
-	int grow[2] = { conf_add(&h->conf, "home/favourites", NULL), conf_add(&h->conf, "home/all-apps", NULL) };
-	for (int k = 0; k < 2; k++)
-		for (size_t pg = 0; grow[k] >= 0 && pg < h->conf.npages; pg++) {
-			struct lnode *it = ln_find(h->conf.pages[pg], h->conf.w[grow[k]].uuid);
-			if (it)
-				it->grow = true;
-		}
+	/* Continue reading and Favourite apps on the first page, All apps on the second: the three
+	 * together would not fit a screen turned; the app widgets take what a page has left over */
+	int favs = conf_add(&h->conf, "home/favourites", NULL);
+	int all = conf_add_instance(&h->conf, "home/all-apps", NULL);
+	struct lnode **np = all >= 0 ? realloc(h->conf.pages, (h->conf.npages + 1) * sizeof *np) : NULL;
+	struct lnode *root = np ? ln_new(LN_COL) : NULL, *it = root ? ln_item(h->conf.w[all].uuid, 1, true) : NULL;
+	if (it) {
+		root->c[root->nc++] = it;
+		h->conf.pages = np;
+		h->conf.pages[h->conf.npages++] = root;
+	} else {
+		ln_free(root);
+		if (all >= 0)
+			conf_normalize(&h->conf); /* a page of its own or the end of the last */
+	}
+	for (size_t pg = 0; favs >= 0 && pg < h->conf.npages; pg++) {
+		struct lnode *f = ln_find(h->conf.pages[pg], h->conf.w[favs].uuid);
+		if (f)
+			f->grow = true;
+	}
 	char d[1024], p[1100];
 	shell_conf_dir(d, sizeof d);
 	snprintf(p, sizeof p, "%s/favourites", d);

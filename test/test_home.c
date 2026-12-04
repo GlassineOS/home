@@ -1592,7 +1592,7 @@ static void image_limits(void)
 /* CONF (version 1) as Home converts it: the blocks of each page, weights and growing widgets */
 #define CONVERTED "[[reading (notes-recent calendar-next)]*2 [favourites*2+ (package-updates sky)]*3] | [all-apps*3+ app-category*2+] | [photo-frame]"
 #define NO_SKY "[[reading (notes-recent calendar-next)]*2 [favourites*2+ package-updates]*3] | [all-apps*3+ app-category*2+] | [photo-frame]"
-#define FIRST "[reading favourites+ all-apps+]"
+#define FIRST "[reading favourites+] | [all-apps+]"
 
 #define CHECK_LAYOUT(lay, tags) do { char _l[2048], _u[512]; file_layout(_l, sizeof _l, NULL, NULL); \
 	uuid_tags(_u, sizeof _u); CHECK_STR(_l, lay); CHECK_STR(_u, tags); } while (0)
@@ -1959,6 +1959,7 @@ static UiFlexNode *h2_tree(const struct h2_case *c, int *at)
 /* Home's layout (the shared one, through the same call Home makes) gives the design's rectangles for the
  * design's pages: p1, p2, p3 and the arranging variants, upright and turned */
 static void start(struct home *h, struct zygote *z);
+static void check_pages_fit(struct home *h);
 
 static void board_rects(void)
 {
@@ -1987,34 +1988,29 @@ static void board_rects(void)
 	}
 }
 
-/* the pages Home makes of a version 1 file fit the design's screens, upright and turned (FR-004) */
-static void converted_pages_fit(struct zygote *z)
+/* every page fits the design's screens, upright and turned (FR-004), and no widget is under its least */
+static void check_pages_fit(struct home *h)
 {
-	setenv("GLASSINE_HOME_VOICE", "white", 1);
-	reset();
-	struct home h;
-	start(&h, z);
-	CHECK_INT((int)h.conf.npages, 3);
+	int w0 = h->W, h0 = h->H;
 	for (int turned = 0; turned < 2; turned++) {
 		for (int land = 0; land < 2; land++) {
-			home_resize(&h, land ? 936 : 702, land ? 702 : 884, 1);
+			home_resize(h, land ? 936 : 702, land ? 702 : 884, 1);
 			double tw, th;
-			ui_flex_turned_size(h.W, h.H, SYS_BAR, &tw, &th);
-			struct rect pr = turned ? scene_page_rect(&h, (int)lround(tw), (int)lround(th)) : scene_page_rect(&h, h.W, h.H);
-			bool up = (h.W > h.H) ^ turned;
-			for (int p = 0; p < (int)h.conf.npages; p++) {
-				UiFlexNode *t = arrange_page_tree(&h, p);
+			ui_flex_turned_size(h->W, h->H, SYS_BAR, &tw, &th);
+			struct rect pr = turned ? scene_page_rect(h, (int)lround(tw), (int)lround(th)) : scene_page_rect(h, h->W, h->H);
+			bool up = (h->W > h->H) ^ turned;
+			for (int p = 0; p < (int)h->conf.npages; p++) {
+				UiFlexNode *t = arrange_page_tree(h, p);
 				UiFlexGrid g;
-				arrange_solve(&h, t, pr.w, pr.h, up, &g);
+				arrange_solve(h, t, pr.w, pr.h, up, &g);
 				if (g.short_)
 					fprintf(stderr, "page %d %s %s: short by %.0f\n", p + 1, land ? "landscape" : "portrait",
 						turned ? "turned" : "upright", g.deficit);
 				CHECK(!g.short_);
-				/* every widget at least its declared minimum, none outside the page */
 				for (int i = 0; i < g.n; i++) {
 					struct node_sizes sz;
-					int ci = conf_find(&h.conf, (const char *)((const UiFlexNode *)g.p[i].n)->item);
-					arrange_card_sizes(&h, ci, up, pr.w, &sz);
+					int ci = conf_find(&h->conf, (const char *)((const UiFlexNode *)g.p[i].n)->item);
+					arrange_card_sizes(h, ci, up, pr.w, &sz);
 					CHECK(g.p[i].w >= sz.min_w - 1 && g.p[i].h >= sz.min_h - 1);
 					bool in = g.p[i].x >= 0 && g.p[i].y >= 0 && g.p[i].x + g.p[i].w <= pr.w + 2 && g.p[i].y + g.p[i].h <= pr.h + 2;
 					CHECK(in); /* the library rounds each place's start and size apart: a px or two over */
@@ -2023,6 +2019,18 @@ static void converted_pages_fit(struct zygote *z)
 			}
 		}
 	}
+	home_resize(h, w0, h0, 1);
+}
+
+/* the pages Home makes of a version 1 file fit */
+static void converted_pages_fit(struct zygote *z)
+{
+	setenv("GLASSINE_HOME_VOICE", "white", 1);
+	reset();
+	struct home h;
+	start(&h, z);
+	CHECK_INT((int)h.conf.npages, 3);
+	check_pages_fit(&h);
 	home_free(&h);
 }
 
@@ -2302,6 +2310,7 @@ static void first_start(struct zygote *z)
 	home_appear(&h);
 	settle(&h);
 	CHECK_LAYOUT(FIRST, "new new new");
+	check_pages_fit(&h); /* the first layout fits a screen upright and turned */
 	CHECK(h.conf.nfav == 1 && home_is_fav(&h, "foot"));
 	CHECK(strstr(slurp(p), "favourites = [\"foot\"]") != NULL);
 
