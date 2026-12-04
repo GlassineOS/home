@@ -245,6 +245,17 @@ void home_status(const struct home *h, char *title, size_t tlen, char *sub, size
 		fclose(f);
 		if (strncmp(ty, "Battery", 7))
 			continue;
+		/* a peripheral's (a gamepad's): its reads ask it over Bluetooth and block */
+		snprintf(p, sizeof p, "%s/%s/scope", dir, e->d_name);
+		f = fopen(p, "re");
+		ty[0] = 0;
+		if (f) {
+			if (!fgets(ty, sizeof ty, f))
+				ty[0] = 0;
+			fclose(f);
+		}
+		if (!strncmp(ty, "Device", 6))
+			continue;
 		snprintf(p, sizeof p, "%s/%s/capacity", dir, e->d_name);
 		f = fopen(p, "re");
 		if (f) {
