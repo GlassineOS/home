@@ -20,13 +20,13 @@ MODULE_ABI := 1.1
 DESTDIR ?=
 
 O := out
-CORE := value toml manifest desc broker sched conf catalog places
+CORE := value toml manifest desc broker sched conf catalog places term
 CORE_OBJ := $(CORE:%=$(O)/%.o)
 # the sandbox; tests link a build of the child with test-only payloads
 SANDBOX := zygote seccomp run
 SANDBOX_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child.o
 SANDBOX_TEST_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child-hooks.o
-TESTS := value manifest desc sched conf catalog places sandbox module
+TESTS := value manifest desc sched conf catalog places sandbox module term
 
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
 SCREEN := apps core scene arrange images frames modreg modhost

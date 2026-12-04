@@ -32,6 +32,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "home.h"
+#include "term.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -612,11 +613,6 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name)
 }
 static const struct wl_registry_listener reg_listener = { reg_global, reg_remove };
 
-static void on_term(int sig)
-{
-	W.running = false;
-}
-
 int home_wayland_main(struct zygote *z)
 {
 	static struct home h;
@@ -656,13 +652,12 @@ int home_wayland_main(struct zygote *z)
 	xdg_toplevel_set_app_id(W.top, id && *id ? id : "glassine-home");
 	xdg_toplevel_set_title(W.top, "Home");
 	wl_surface_commit(W.surf);
-	signal(SIGTERM, on_term);
-	signal(SIGINT, on_term);
+	int tfd = term_install();
 	signal(SIGPIPE, SIG_IGN);
 	home_appear(&h);
 
 	int status = 0;
-	while (W.running) {
+	while (W.running && !term_requested()) {
 		/* a tap's paint is a page (with both buffers busy, the owed commit that brings it);
 		 * a tick that paints nothing for it drops it, so no later commit carries it */
 		if (W.tap)
@@ -678,10 +673,11 @@ int home_wayland_main(struct zygote *z)
 		p[0] = (struct pollfd){ wl_display_get_fd(W.d), POLLIN, 0 };
 		for (int i = 0; i < nf; i++)
 			p[1 + i] = (struct pollfd){ fds[i], POLLIN, 0 };
+		p[1 + nf] = (struct pollfd){ tfd, POLLIN, 0 }; /* SIGTERM, SIGINT (a negative fd is ignored) */
 		while (wl_display_prepare_read(W.d) != 0)
 			wl_display_dispatch_pending(W.d);
 		wl_display_flush(W.d);
-		int r = poll(p, 1 + nf, wait);
+		int r = poll(p, 2 + nf, wait);
 		if (r > 0 && (p[0].revents & POLLIN))
 			wl_display_read_events(W.d);
 		else
