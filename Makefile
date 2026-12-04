@@ -64,7 +64,7 @@ define MODRULE
 $(O)/modules/home/$(1)/module.so: modules/launchers.c modules/home/$(1)/widget.toml include/glassine-home/module.h $(UI_DEP) | $(O)
 	mkdir -p $(O)/modules/home/$(1)
 	cp modules/home/$(1)/* $(O)/modules/home/$(1)/
-	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DLAUNCH_MODE=$(2) $(SCREEN_CFLAGS) -o $$@ modules/launchers.c $(SCREEN_LIBS) -lm $(UI_RPATH)
+	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DLAUNCH_MODE=$(2) $$(SCREEN_CFLAGS) -o $$@ modules/launchers.c $$(SCREEN_LIBS) -lm $(UI_RPATH)
 endef
 $(foreach m,$(MODS),$(eval $(call MODRULE,$(word 1,$(subst :, ,$(m))),$(word 2,$(subst :, ,$(m))))))
 
@@ -76,7 +76,7 @@ define TESTMODRULE
 $(O)/testmod/module/$(1)/module.so: test/modules/fixture.c include/glassine-home/module.h $(UI_DEP) | $(O)
 	mkdir -p $(O)/testmod/module/$(1)
 	printf 'name = "%s"\nicon = "widgets"\nsizes = ["wide"]\nrows = 1\nrefresh = { every = "15m" }\n' $(1) > $(O)/testmod/module/$(1)/widget.toml
-	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DFIX=$(2) $(SCREEN_CFLAGS) -o $$@ test/modules/fixture.c $(SCREEN_LIBS) -lm $(UI_RPATH)
+	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DFIX=$(2) $$(SCREEN_CFLAGS) -o $$@ test/modules/fixture.c $$(SCREEN_LIBS) -lm $(UI_RPATH)
 endef
 $(foreach m,$(TESTMODS),$(eval $(call TESTMODRULE,$(word 1,$(subst :, ,$(m))),$(word 2,$(subst :, ,$(m))))))
 
