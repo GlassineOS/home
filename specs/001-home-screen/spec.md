@@ -244,6 +244,9 @@ later with one partial refresh of that rectangle only; nothing else moves.
   says why, as a script widget's failure does (FR-024); Home and the other widgets go on.
 - **FR-068**: The module interface is versioned; Home refuses a module of a newer major version than it knows and
   an older minor version keeps working.
+- **FR-069**: Home ends within two seconds of SIGTERM or SIGINT, however idle it is and whether or not the
+  signal was blocked when Home started, and the widget runtime (the zygote and its children) ends with it. Exit
+  status 0.
 
 ## Contracts
 
