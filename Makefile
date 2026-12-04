@@ -13,9 +13,10 @@ LUA_PC ?= lua5.4
 LUA_CFLAGS := $(shell $(PKG_CONFIG) --cflags $(LUA_PC))
 LUA_LIBS := $(shell $(PKG_CONFIG) --libs $(LUA_PC))
 CFLAGS ?= -O2 -g
-CFLAGS += -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -Werror=implicit-function-declaration
-LDLIBS += -lm
+CFLAGS += -Iinclude -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -Werror=implicit-function-declaration
+LDLIBS += -lm -ldl
 PREFIX ?= /usr
+MODULE_ABI := 1.0
 DESTDIR ?=
 
 O := out
@@ -25,10 +26,10 @@ CORE_OBJ := $(CORE:%=$(O)/%.o)
 SANDBOX := zygote seccomp run
 SANDBOX_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child.o
 SANDBOX_TEST_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child-hooks.o
-TESTS := value pack manifest desc sched conf catalog places sandbox
+TESTS := value pack manifest desc sched conf catalog places sandbox module
 
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
-SCREEN := apps core scene images frames
+SCREEN := apps core scene images frames modreg modhost
 SCREEN_OBJ := $(SCREEN:%=$(O)/%.o)
 
 ifeq ($(UI_SYSTEM),1)
@@ -51,9 +52,35 @@ WL_PROTO := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols 2>/dev
 WL_PKGS := wayland-client xkbcommon
 ifneq ($(WL_PROTO),)
 HOME_BIN := $(O)/glassine-home
+HOME_TEST_BIN := $(O)/glassine-home-test
 endif
 
-all: $(O)/glassine-home-run $(HOME_BIN)
+# Home's own widget modules (modules/): one source, built once per widget, with each manifest
+MODS := favourites:0 all-apps:1 app-category:2
+MOD_SO := $(foreach m,$(MODS),$(O)/modules/home/$(word 1,$(subst :, ,$(m)))/module.so)
+MOD_CFLAGS := -fPIC -fvisibility=hidden -shared -Wl,-z,defs
+
+define MODRULE
+$(O)/modules/home/$(1)/module.so: modules/launchers.c modules/home/$(1)/widget.toml include/glassine-home/module.h $(UI_DEP) | $(O)
+	mkdir -p $(O)/modules/home/$(1)
+	cp modules/home/$(1)/* $(O)/modules/home/$(1)/
+	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DLAUNCH_MODE=$(2) $$(SCREEN_CFLAGS) -o $$@ modules/launchers.c $$(SCREEN_LIBS) -lm $(UI_RPATH)
+endef
+$(foreach m,$(MODS),$(eval $(call MODRULE,$(word 1,$(subst :, ,$(m))),$(word 2,$(subst :, ,$(m))))))
+
+# test modules (test/modules/fixture.c): a good one and the ways a module can be wrong
+TESTMODS := counter:0 major2:1 nosym:2 nocall:3 initfail:4
+TESTMOD_SO := $(foreach m,$(TESTMODS),$(O)/testmod/module/$(word 1,$(subst :, ,$(m)))/module.so)
+
+define TESTMODRULE
+$(O)/testmod/module/$(1)/module.so: test/modules/fixture.c include/glassine-home/module.h $(UI_DEP) | $(O)
+	mkdir -p $(O)/testmod/module/$(1)
+	printf 'name = "%s"\nicon = "widgets"\nsizes = ["wide"]\nrows = 1\nrefresh = { every = "15m" }\n' $(1) > $(O)/testmod/module/$(1)/widget.toml
+	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DFIX=$(2) $$(SCREEN_CFLAGS) -o $$@ test/modules/fixture.c $$(SCREEN_LIBS) -lm $(UI_RPATH)
+endef
+$(foreach m,$(TESTMODS),$(eval $(call TESTMODRULE,$(word 1,$(subst :, ,$(m))),$(word 2,$(subst :, ,$(m))))))
+
+all: $(O)/glassine-home-run $(HOME_BIN) $(MOD_SO)
 
 $(O)/%.o: src/%.c src/*.h | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) -c -o $@ $<
@@ -94,12 +121,20 @@ $(O)/wl.o: src/wl.c src/*.h $(PROTO_H) $(INK_H) $(UI_DEP) | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) $(SCREEN_CFLAGS) -I$(O)/proto $(shell $(PKG_CONFIG) --cflags $(WL_PKGS)) -c -o $@ $<
 
 $(O)/glassine-home: src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) | $(O)
-	$(CC) $(CFLAGS) -I$(O)/proto -o $@ src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) \
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -I$(O)/proto -o $@ src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) \
 	    $(CORE_OBJ) $(SANDBOX_OBJ) $(SCREEN_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
 
-$(O)/test_home: test/test_home.c $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) test/t.h | $(O)
+# the same program for the sway scripts: it trusts modules of the user running it
+$(O)/glassine-home-test: src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) | $(O)
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -DGH_TEST_HOOKS -I$(O)/proto -o $@ src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) \
+	    $(CORE_OBJ) $(SANDBOX_OBJ) $(SCREEN_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
+
+$(O)/test_home: test/test_home.c $(MOD_SO) $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) \
 	    $(SCREEN_LIBS) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
+
+$(O)/test_module: test/test_module.c $(TESTMOD_SO) $(O)/modreg.o $(CORE_OBJ) $(SANDBOX_TEST_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(LUA_CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/modreg.o $(CORE_OBJ) $(SANDBOX_TEST_OBJ) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
 
 $(O)/test_%: test/test_%.c $(CORE_OBJ) $(SANDBOX_TEST_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) -o $@ $< $(CORE_OBJ) $(SANDBOX_TEST_OBJ) $(LUA_LIBS) $(LDLIBS)
@@ -108,17 +143,21 @@ $(O):
 	mkdir -p $@
 
 # test_home renders every Home board into out/renders (see test/test_home.c)
-check: $(TESTS:%=$(O)/test_%) $(O)/test_home all
+check: $(TESTS:%=$(O)/test_%) $(O)/test_home all $(HOME_TEST_BIN)
 	@set -e; for t in $(TESTS); do ./$(O)/test_$$t; done; sh test/reading.sh; sh test/resize.sh; sh test/scale.sh; sh test/seat-caps.sh; sh test/content.sh
 	@FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_home
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/glassine-home/widgets \
-	    $(DESTDIR)$(PREFIX)/share/glassine-home/native
+	    $(DESTDIR)$(PREFIX)/lib/glassine-home/modules
 	install -m 755 $(O)/glassine-home-run $(DESTDIR)$(PREFIX)/bin/
 	$(if $(HOME_BIN),install -m 755 $(HOME_BIN) $(DESTDIR)$(PREFIX)/bin/)
 	cp -R widgets/. $(DESTDIR)$(PREFIX)/share/glassine-home/widgets/
-	cp -R native/. $(DESTDIR)$(PREFIX)/share/glassine-home/native/
+	cp -R $(O)/modules/. $(DESTDIR)$(PREFIX)/lib/glassine-home/modules/
+	install -d $(DESTDIR)$(PREFIX)/include/glassine-home $(DESTDIR)$(PREFIX)/lib/pkgconfig
+	install -m 644 include/glassine-home/module.h $(DESTDIR)$(PREFIX)/include/glassine-home/
+	sed -e 's|@PREFIX@|$(PREFIX)|' -e 's|@VERSION@|$(MODULE_ABI)|' include/glassine-home/glassine-home-module.pc.in \
+	    > $(DESTDIR)$(PREFIX)/lib/pkgconfig/glassine-home-module.pc
 
 clean:
 	rm -rf $(O)

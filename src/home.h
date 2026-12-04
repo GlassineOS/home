@@ -29,6 +29,7 @@
 #include "catalog.h"
 #include "conf.h"
 #include "desc.h"
+#include "modreg.h"
 #include "pack.h"
 #include "sandbox.h"
 #include "sched.h"
@@ -56,13 +57,10 @@
 
 struct rect { double x, y, w, h; };
 
-enum native { NAT_NONE, NAT_FAV, NAT_ALL, NAT_CAT };
-
 enum act {
 	A_NONE,
 	A_PAGE_PREV, A_PAGE_NEXT, A_ARRANGE, A_DONE,
-	A_APP,            /* id: tap = open on a new screen, hold = the app menu */
-	A_APPS_PREV, A_APPS_NEXT, /* a: card */
+	A_MODULE,         /* a: card; a tap on an area a widget module reported (hold: hit.hold) */
 	A_WBUTTON,        /* a: card, b: button index in its description */
 	A_CTL_SETTINGS, A_CTL_SIZE, A_CTL_REMOVE, /* a: card */
 	A_ADD_CARD, A_SWAP /* a, b: cards */, A_PAGE_SWAP /* a, b: pages */, A_PEEK /* a: page */,
@@ -79,6 +77,7 @@ struct hit {
 	int a, b;
 	char id[APP_ID_MAX];
 	bool focus;       /* reachable with Tab */
+	bool hold;        /* a hold answers too (a module's area: GHM_HIT_HOLD) */
 	double radius;    /* of the focus ring's shape */
 };
 
@@ -95,7 +94,9 @@ struct img {
 
 struct card {
 	char uuid[37];
-	enum native nat;
+	const struct module *mod;      /* a widget module's card (modreg.h); NULL for a script widget */
+	void *inst;                    /* its instance; NULL when it failed to start (fail says why) */
+	struct modctx *mctx;           /* what the module's host calls find the card by */
 	const struct catalog_entry *ce; /* script widgets; NULL when the widget is gone */
 	const struct manifest *m;      /* the widget's manifest, or the native one's (settings); NULL for none */
 	const char *dir;
@@ -109,7 +110,7 @@ struct card {
 	struct debounce db;
 	bool want_run, want_edit;
 	enum trigger trig;
-	int apage;                     /* an app widget's own page */
+	int apage;                     /* a module's own pager position */
 	struct img img[DESC_MAX_IMAGES];
 };
 
@@ -159,9 +160,8 @@ struct home {
 	int reloads, conf_refused;     /* outside changes taken; files left alone (tests, logs) */
 	uint64_t refused_hash;         /* the file Home last refused to load, logged once */
 	struct catalog cat;
-	char builtin_root[1024], system_root[1024], native_root[1024];
-	struct manifest native_cat;    /* native/app-category: App category's settings */
-	bool have_native_cat;
+	char builtin_root[1024], system_root[1024], module_root[1024];
+	struct modreg mods;            /* widget modules (FR-060) */
 	struct apps apps;
 	struct card *cards;
 	size_t ncards;
@@ -268,6 +268,16 @@ bool card_has_settings(const struct home *h, const struct card *c);
 long long home_now(const struct home *h);
 bool home_is_fav(const struct home *h, const char *id);
 void home_status(const struct home *h, char *title, size_t tlen, char *sub, size_t slen);
+
+/* modhost.c: what widget modules get from Home, and their instances */
+void card_module_start(struct home *h, struct card *c);
+void card_module_stop(struct card *c);
+/* The module's answer to a tap (hold: false) or a hold on the area r; applied by core.c */
+struct ghm_action card_module_act(struct card *c, bool hold, const struct rect *r);
+/* The card's title when its module has one */
+bool card_module_title(const struct card *c, char *buf, size_t len);
+/* A new card's settings from its module (a map; NULL when none) */
+struct value *module_initial_props(struct home *h, const struct module *m);
 
 /*
  * frames.c: the bookkeeping behind wl.c's commits. A paint's damage goes to every

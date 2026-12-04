@@ -82,7 +82,7 @@ later with one partial refresh of that rectangle only; nothing else moves.
   others.
 - **FR-004**: The header carries the date and status, the Home pager (only with more than one page) and Arrange.
 
-**App widgets (built into Home, drawn natively)**
+**App widgets (Home's own widget modules, FR-060)**
 - **FR-010**: Favourite apps (in the user's order), All apps (A–Z), App category (one category chosen in its
   settings; may be added any number of times). Every widget can be removed, All apps included. Each shows as many rows of four apps as its
   height holds and pages the rest with its own pager.
@@ -154,6 +154,35 @@ later with one partial refresh of that rectangle only; nothing else moves.
   only the Favourite apps card. A file from outside that Home can't read leaves Home as it was and is not
   overwritten; Home logs it.
 
+**Widget modules**
+- **FR-060**: A widget can also be a *module*: compiled code installed with the system, for widgets that need more
+  than the seven primitives (their own drawing, a tap that changes their own data). Favourite apps, All apps and
+  App category are modules; Home has no other way of drawing them. Script widgets (FR-020 to FR-028) are unchanged.
+- **FR-061**: A module is installed in the system's module location only: never per user, never from an app's own
+  folder, never from a layout file. Home loads a module only if the system's administrator account owns it (never an ordinary
+  user) and nobody else can write to it or to the folders it sits in; anything else is refused and named in the
+  gallery like a broken script widget.
+- **FR-062**: A module has a data manifest beside it, like a script widget's: name, icon, sizes, the files it reads
+  and when it refreshes, its settings with their defaults (FR-021, FR-026), and optionally a settings script.
+  Home reads only the manifest to list, describe or add a module; it runs no module code for that. A module
+  states whether it can be added more than once and its height when first added.
+- **FR-063**: Home draws the card of a module (frame, name, icon, Arrange's controls); the module draws into the card's
+  rectangle in the current voice, in Arrange dimmed and not tappable. It reports each area that answers a tap, hold
+  or the keyboard; touch targets and focus follow FR-041 as for any other control.
+- **FR-064**: A tap (or Enter) on such an area is handed to the module, which answers with an action: open an app,
+  open a file in an app, open a Settings page, open the app menu (on a hold), "my content changed" or nothing.
+  A module that keeps its own data can change it on a tap without Home knowing what it is.
+- **FR-065**: A module says when its content changed. Home redraws only that card, in the same one partial refresh
+  as any other change (FR-023), never more than once a second (FR-041). A module is woken when a file its manifest
+  lists changes and on its interval, as a script widget is run (FR-023), and once when Home appears.
+- **FR-066**: A module gets what it needs from Home, not by reaching into it: the installed apps, the favourites, its
+  own settings and its own pager position (reset when its settings or size change). A module has no sandbox: it is
+  trusted code of the system, which is why FR-061 is strict.
+- **FR-067**: A module that can't start (its code refuses, or its version isn't one Home knows) leaves a card that
+  says why, as a script widget's failure does (FR-024); Home and the other widgets go on.
+- **FR-068**: The module interface is versioned; Home refuses a module of a newer major version than it knows and
+  an older minor version keeps working.
+
 ## Contracts
 
 | Contract | Owned / consumed | Version | Spec location |
@@ -165,6 +194,7 @@ later with one partial refresh of that rectangle only; nothing else moves.
 | The E-ink dithering setting | consumed | as Settings writes it | spec of Settings › E-ink |
 | Places (the user's books folder; a user-level setting Settings can later own) | owned | 1 | this repository, `docs/widgets.md` |
 | The layout file `home.conf` (keys, the `[[widget]]` tables, `version`; Settings edits only `favourites`, under the lock of FR-043) | owned | 1 | this repository, `docs/home-conf.md` |
+| Widget module interface (what a module is given and may answer, the manifest keys it adds, the install location, the trust rule) | owned | 1 | this repository, `docs/modules.md` |
 
 ## Device scope and risk
 

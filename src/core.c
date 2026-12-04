@@ -170,19 +170,9 @@ static void load_dither(struct home *h)
 
 /* ---- cards: the layout file's widgets with their runtime state ----------------- */
 
-static enum native native_of(const char *ref)
-{
-	if (!strcmp(ref, "home/favourites"))
-		return NAT_FAV;
-	if (!strcmp(ref, "home/all-apps"))
-		return NAT_ALL;
-	if (!strcmp(ref, "home/app-category"))
-		return NAT_CAT;
-	return NAT_NONE;
-}
-
 static void card_free(struct card *c)
 {
+	card_module_stop(c);
 	v_free(c->props);
 	v_free(c->desc);
 	v_free(c->edit_desc);
@@ -231,14 +221,24 @@ static void cards_sync(struct home *h)
 			c->want_run = true;
 			c->trig = TRIGGER_APPEAR;
 		}
-		c->nat = native_of(in->widget);
 		c->ce = NULL;
 		c->m = NULL;
 		c->dir = NULL;
-		if (c->nat == NAT_CAT && h->have_native_cat) {
-			c->m = &h->native_cat;
-			c->dir = h->native_root;
-		} else if (c->nat == NAT_NONE) {
+		const struct module *mod = modreg_find(&h->mods, in->widget);
+		if (mod != c->mod) {
+			card_module_stop(c);
+			c->mod = mod;
+		}
+		if (mod) {
+			if (mod->m.name) {
+				c->m = &mod->m;
+				c->dir = mod->dir;
+			}
+			if (!mod->ok)
+				snprintf(c->fail, sizeof c->fail, "%s", mod->err);
+			else
+				card_module_start(h, c);
+		} else {
 			const struct catalog_entry *e = catalog_find(&h->cat, in->widget);
 			if (e && e->ok) {
 				c->ce = e;
@@ -652,12 +652,15 @@ bool home_init(struct home *h, struct zygote *z, const struct home_io *io)
 		 env_or("GLASSINE_HOME_WIDGETS", "/usr/share/glassine-home/widgets"));
 	snprintf(h->system_root, sizeof h->system_root, "%s",
 		 env_or("GLASSINE_HOME_SYSTEM_WIDGETS", "/usr/share/glassine/widgets"));
-	snprintf(h->native_root, sizeof h->native_root, "%s/app-category",
-		 env_or("GLASSINE_HOME_NATIVE", "/usr/share/glassine-home/native"));
+	snprintf(h->module_root, sizeof h->module_root, "%s",
+		 env_or("GLASSINE_HOME_MODULES", "/usr/lib/glassine-home/modules"));
+	for (size_t n = strlen(h->module_root); n > 1 && h->module_root[n - 1] == '/'; n--)
+		h->module_root[n - 1] = 0;
+	modreg_scan(&h->mods, h->module_root);
+	for (size_t i = 0; i < h->mods.n; i++)
+		if (!h->mods.e[i].ok)
+			fprintf(stderr, "glassine-home: module %s: %s\n", h->mods.e[i].ref, h->mods.e[i].err);
 	char err[256];
-	h->have_native_cat = manifest_load(h->native_root, &h->native_cat, err, sizeof err);
-	if (!h->have_native_cat)
-		fprintf(stderr, "glassine-home: App category's settings: %s\n", err);
 	load_voice(h);
 	load_dither(h);
 	load_text(h);
@@ -712,8 +715,7 @@ void home_free(struct home *h)
 	apps_free(&h->apps);
 	conf_free(&h->conf);
 	free(h->disk_text);
-	if (h->have_native_cat)
-		manifest_free(&h->native_cat);
+	modreg_free(&h->mods);
 	for (int i = 0; i < h->nwatch; i++)
 		free(h->watch[i].dir);
 	if (h->ino >= 0)
@@ -767,13 +769,15 @@ void home_resize_px(struct home *h, int dw, int dh, double S)
 void home_appear(struct home *h)
 {
 	for (size_t i = 0; i < h->ncards; i++)
-		if (h->cards[i].m && h->cards[i].nat == NAT_NONE) {
+		if (h->cards[i].m) {
 			h->cards[i].want_run = true;
 			h->cards[i].trig = TRIGGER_APPEAR;
 		}
 }
 
 /* ---- widget runs --------------------------------------------------------------- */
+
+static void module_files(struct home *h, struct card *c);
 
 static void start_next_run(struct home *h)
 {
@@ -789,7 +793,19 @@ static void start_next_run(struct home *h)
 	for (size_t i = 0; pick < 0 && i < h->ncards; i++) {
 		struct card *c = &h->cards[i];
 		if (c->want_run) {
-			if (c->nat != NAT_NONE || !c->m || !state_should_run(&c->st, c->trig)) {
+			if (c->mod) {
+				/* a module is woken, not run: its trigger as the module's call */
+				c->want_run = false;
+				if (c->inst && c->trig == TRIGGER_SETTINGS && c->mod->api->settings_changed)
+					c->mod->api->settings_changed(c->inst);
+				else if (c->inst && c->trig != TRIGGER_SETTINGS && c->mod->api->wake)
+					c->mod->api->wake(c->inst, c->trig == TRIGGER_APPEAR ? 0 : c->trig == TRIGGER_CHANGE ? 1 : 2);
+				if (c->inst && c->mod->api->files)
+					module_files(h, c);
+				h->dirty_bg = true;
+				continue;
+			}
+			if (!c->m || !state_should_run(&c->st, c->trig)) {
 				c->want_run = false;
 				continue;
 			}
@@ -803,7 +819,7 @@ static void start_next_run(struct home *h)
 		c->want_edit = false;
 	else
 		c->want_run = false;
-	struct value *apps = c->nat == NAT_CAT ? apps_ctx(&h->apps) : NULL;
+	struct value *apps = c->mod ? apps_ctx(&h->apps) : NULL;
 	struct run_opts o = { .edit = edit, .now = home_now(h), .apps = apps };
 	h->run = run_start(h->z, c->dir, c->m, c->props, &o, &h->rr);
 	v_free(apps);
@@ -909,6 +925,43 @@ static void hide(struct home *h)
 
 /* A widget's action: open an app (with a file), or a Settings page. */
 static void do_action(struct home *h, struct card *c, const struct value *a);
+
+/* A module's answer to a tap (spec FR-064). The app menu is only for a hold (hold_fire). */
+static void module_action(struct home *h, struct card *c, struct ghm_action a)
+{
+	switch (a.kind) {
+	case GHM_OPEN_APP: {
+		const struct app *ap = a.app ? apps_resolve(&h->apps, a.app) : NULL;
+		if (ap)
+			launch(h, ap->id, "new", a.file);
+		else
+			fprintf(stderr, "glassine-home: %s isn't installed\n", a.app ? a.app : "(no app)");
+		break;
+	}
+	case GHM_SETTINGS_PAGE:
+		launch(h, "glassine-settings", "new", a.page);
+		break;
+	case GHM_CHANGED:
+		h->dirty_now = true;
+		break;
+	default:
+		break;
+	}
+}
+
+/* The files a module wants to be woken by (absolute paths only), watched like a script's reads. */
+static void module_files(struct home *h, struct card *c)
+{
+	const char *paths[BROKER_MAX_FILES];
+	size_t n = c->mod->api->files(c->inst, paths, BROKER_MAX_FILES);
+	for (size_t i = 0; i < c->nfiles; i++)
+		free(c->files[i]);
+	c->nfiles = 0;
+	for (size_t i = 0; i < n && i < BROKER_MAX_FILES; i++)
+		if (paths[i] && paths[i][0] == '/' && (c->files[c->nfiles] = strdup(paths[i])))
+			c->nfiles++;
+	rewatch(h);
+}
 
 /* ---- layout helpers ------------------------------------------------------------- */
 
@@ -1021,21 +1074,15 @@ static void add_widget(struct home *h, int row)
 	struct value *props = NULL;
 	int size = SIZE_WIDE, idx;
 	const char *ref;
-	if (row < 3) {
-		static const char *const refs[3] = { "home/favourites", "home/all-apps", "home/app-category" };
-		static const int sizes[3] = { 2, 3, 2 };
-		ref = refs[row];
-		size = sizes[row];
-		if (row == 2) {
-			props = v_map();
-			for (const char *const *k = apps_categories(); *k; k++)
-				if (apps_count_in(&h->apps, *k)) {
-					v_map_set(props, "category", v_str(*k));
-					break;
-				}
-		}
+	if ((size_t)row < h->mods.n) {
+		const struct module *m = &h->mods.e[row];
+		if (!m->ok)
+			return;
+		ref = m->ref;
+		size = m->m.rows ? m->m.rows : 2;
+		props = module_initial_props(h, m);
 	} else {
-		size_t e = (size_t)(row - 3);
+		size_t e = (size_t)row - h->mods.n;
 		if (e >= h->cat.n || !h->cat.e[e].ok)
 			return;
 		ref = h->cat.e[e].ref;
@@ -1127,7 +1174,7 @@ static void cycle_size(struct home *h, int ci)
 {
 	struct instance *in = &h->conf.w[ci];
 	struct card *c = &h->cards[ci];
-	if (c->nat != NAT_NONE) {
+	if (c->mod) {
 		static const int rows[] = { 1, 2, 3, 5 };
 		int n = h->grid.rows < 5 ? 3 : 4, k = 0; /* 5 rows only where the grid has them */
 		for (int i = 0; i < 4; i++)
@@ -1169,16 +1216,9 @@ static void activate(struct home *h, const struct hit *t)
 		h->focus = -1;
 		clamp_page(h);
 		break;
-	case A_APP:
-		launch(h, t->id, "new", NULL);
-		break;
-	case A_APPS_PREV:
-		if (c && c->apage > 0)
-			c->apage--;
-		break;
-	case A_APPS_NEXT:
+	case A_MODULE:
 		if (c)
-			c->apage++; /* scene.c clamps */
+			module_action(h, c, card_module_act(c, false, &t->r));
 		break;
 	case A_WBUTTON:
 		if (c) {
@@ -1360,9 +1400,12 @@ static void hold_fire(struct home *h)
 {
 	const struct hit *t = &h->hits[h->press_hit];
 	h->held = true;
-	if (t->act != A_APP || h->edit)
+	if (t->act != A_MODULE || !t->hold || h->edit || t->a < 0 || (size_t)t->a >= h->ncards)
 		return;
-	snprintf(h->menu_app, sizeof h->menu_app, "%s", t->id);
+	struct ghm_action a = card_module_act(&h->cards[t->a], true, &t->r);
+	if (a.kind != GHM_APP_MENU || !a.app)
+		return;
+	snprintf(h->menu_app, sizeof h->menu_app, "%s", a.app);
 	h->sheet = SHEET_MENU;
 	h->sheet_page = 0;
 	h->focus = -1;
@@ -1376,7 +1419,7 @@ void home_release(struct home *h, double x, double y)
 	h->pressing = false;
 	if (h->held || h->press_hit < 0)
 		return;
-	if (h->hits[h->press_hit].act == A_APP && !h->edit && mono_ms() - h->press_ms >= HOLD_MS) {
+	if (h->hits[h->press_hit].hold && !h->edit && mono_ms() - h->press_ms >= HOLD_MS) {
 		hold_fire(h); /* the loop was late: still a hold */
 		return;
 	}
@@ -1595,7 +1638,7 @@ static void inotify_event(struct home *h, int wd, uint32_t mask, const char *nam
 			apps_load(&h->apps);
 			h->dirty_bg = true;
 			for (size_t k = 0; k < h->ncards; k++)
-				if (h->cards[k].nat == NAT_CAT && h->sheet == SHEET_SETTINGS && h->sheet_card == (int)k)
+				if (h->cards[k].mod && h->sheet == SHEET_SETTINGS && h->sheet_card == (int)k)
 					h->cards[k].want_edit = true;
 			return;
 		}
@@ -1679,7 +1722,7 @@ int home_tick(struct home *h)
 		}
 	}
 	/* a hold */
-	if (h->pressing && !h->held && h->press_hit >= 0 && h->hits[h->press_hit].act == A_APP && !h->edit) {
+	if (h->pressing && !h->held && h->press_hit >= 0 && h->hits[h->press_hit].hold && !h->edit) {
 		long long due = h->press_ms + HOLD_MS;
 		if (now >= due)
 			hold_fire(h);

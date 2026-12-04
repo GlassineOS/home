@@ -169,37 +169,13 @@ static void rounded_clip(cairo_t *cr, struct rect r, double rad)
 
 const char *card_name(const struct home *h, const struct card *c, char *buf, size_t len)
 {
-	switch (c->nat) {
-	case NAT_FAV:
-		return "Favourite apps";
-	case NAT_ALL:
-		return "All apps";
-	case NAT_CAT: {
-		const struct value *cat = c->props ? v_map_get(c->props, "category") : NULL;
-		if (cat && cat->t == V_STR && cat->u.s.len) {
-			snprintf(buf, len, "%s", cat->u.s.p);
-			return buf;
-		}
-		return "App category";
-	}
-	case NAT_NONE:
-		break;
-	}
+	if (card_module_title(c, buf, len))
+		return buf;
 	return c->m ? c->m->name : "Missing widget";
 }
 
 static const char *card_icon(const struct card *c)
 {
-	switch (c->nat) {
-	case NAT_FAV:
-		return "star";
-	case NAT_ALL:
-		return "apps";
-	case NAT_CAT:
-		return "category";
-	case NAT_NONE:
-		break;
-	}
 	return c->m && c->m->icon ? c->m->icon : "widgets";
 }
 
@@ -647,102 +623,28 @@ static void paint_script(struct card *c, int ci, struct rect in)
 	cairo_restore(G.cr);
 }
 
-/* ---- an app widget's body --------------------------------------------------------- */
+/* ---- a module's body ---------------------------------------------------------------- */
 
-static size_t card_apps(const struct card *c, const struct app **out, size_t max)
+static int CUR_CARD;
+
+static void module_hit(void *ctx, struct ghm_rect r, double radius, unsigned flags)
 {
-	size_t n = 0;
-	const struct apps *l = &H->apps;
-	if (c->nat == NAT_FAV) {
-		for (size_t i = 0; i < H->conf.nfav && n < max; i++) {
-			const struct app *a = apps_find(l, H->conf.favourites[i]);
-			if (a)
-				out[n++] = a;
-		}
-		return n;
-	}
-	const struct value *cat = c->nat == NAT_CAT ? v_map_get(c->props, "category") : NULL;
-	for (size_t i = 0; i < l->n && n < max; i++)
-		if (c->nat == NAT_ALL || (cat && cat->t == V_STR && !strcmp(l->a[i].cat, cat->u.s.p)))
-			out[n++] = &l->a[i];
-	return n;
+	struct hit *t = hit_add((struct rect){ r.x, r.y, r.w, r.h }, A_MODULE, CUR_CARD, 0, NULL, true, radius);
+	if (t)
+		t->hold = flags & GHM_HIT_HOLD;
 }
 
-/* the rows of apps a card of this height holds: a row is an icon over a name in nf; head_h: the card's header */
-static int app_rows(double card_h, double head_h, const UiFont *nf)
+static void paint_module(struct card *c, int ci, struct rect in, double card_h, struct rect head, struct rect card)
 {
-	int r = (int)floor((card_h - 20 - head_h) / grow(94, nf));
-	return r < 1 ? 1 : r;
-}
-
-static void paint_apps(struct card *c, int ci, struct rect in, double card_h, struct rect head)
-{
-	const UiVoice *v = H->v;
-	const struct app **list = malloc((H->apps.n + 1) * sizeof *list);
-	if (!list)
-		return;
-	size_t n = card_apps(c, list, H->apps.n + 1);
-	UiFont nf = fpx(&v->appNameFont, 13);
-	int rows = app_rows(card_h, head.h, &nf), per = rows * 4, npg = n ? (int)((n + per - 1) / per) : 1;
-	if (c->apage >= npg)
-		c->apage = npg - 1;
-	if (c->apage < 0)
-		c->apage = 0;
-	/* its own pager, in its header */
-	if (!H->edit && npg > 1) {
-		double cy = head.y + head.h / 2, xr = head.x + head.w;
-		char lbl[24];
-		snprintf(lbl, sizeof lbl, "%d/%d", c->apage + 1, npg);
-		UiFont pf = fpx(&v->pageFont, 13);
-		double lw = ui_text_w(&G, &pf, lbl, NULL);
-		if (lw < 30)
-			lw = 30;
-		struct rect nx = sq(xr, cy, tap(40));
-		icon_button(nx, "chevron_right", 22, INK, false, A_APPS_NEXT, ci, 0, c->apage + 1 < npg);
-		ui_text(&G, &pf, lbl, nx.x - 4 - lw / 2, cy - text_h(&pf) / 2, 1, 0, INK, NULL);
-		struct rect pv = sq(nx.x - 8 - lw, cy, tap(40));
-		icon_button(pv, "chevron_left", 22, INK, false, A_APPS_PREV, ci, 0, c->apage > 0);
-	}
-	if (!n) {
-		UiFont tf = fpx(&v->dateFont, 14);
-		char msg[120];
-		if (c->nat == NAT_FAV)
-			snprintf(msg, sizeof msg, "Hold an app and add it to your favourites");
-		else if (c->nat == NAT_CAT)
-			snprintf(msg, sizeof msg, "No apps in this category");
-		else
-			snprintf(msg, sizeof msg, "No apps installed");
-		ui_text(&G, &tf, msg, in.x, in.y, 0, in.w, SUB, NULL);
-		free(list);
-		return;
-	}
-	cairo_t *cr = G.cr;
-	if (H->edit && G.paint)
-		cairo_push_group(cr);
-	double tw = (in.w - 3 * 4) / 4, th = (in.h - (rows - 1) * 4) / rows;
-	double nh = text_h(&nf), oh = text_h(&v->appCatFont);
-	for (int k = 0; k < per && (size_t)(c->apage * per + k) < n; k++) {
-		const struct app *a = list[c->apage * per + k];
-		struct rect t = { in.x + (k % 4) * (tw + 4), in.y + (k / 4) * (th + 4), tw, th };
-		bool origin = a->twin && th >= 48 + 5 + nh + oh;
-		double block = 48 + 5 + nh + (origin ? oh : 0), top = t.y + (th - block) / 2;
-		struct rect ib = { t.x + (tw - 48) / 2, top, 48, 48 };
-		ui_box(&G, ib.x, ib.y, 48, 48, &v->btn);
-		if (!(a->icon[0] && ui_icon(&G, a->icon, 32, ib.x + 24, ib.y + 24, INK)))
-			ui_icon_material(&G, cat_icon(a->cat), 26, ib.x + 24, ib.y + 24, INK);
-		ui_text(&G, &nf, a->name, t.x + tw / 2, top + 53, 1, tw, INK, NULL);
-		if (origin)
-			ui_text(&G, &v->appCatFont, a->origin[0] ? a->origin : "Package", t.x + tw / 2, top + 53 + nh, 1, tw, SUB, NULL);
-		if (H->sheet == SHEET_MENU && !strcmp(H->menu_app, a->id))
-			ui_stroke_rrect(&G, t.x, t.y, t.w, t.h, btn_r(), 2, INK, 0);
-		if (!H->edit)
-			hit_add(t, A_APP, ci, 0, a->id, true, btn_r());
-	}
-	if (H->edit && G.paint) {
-		cairo_pop_group_to_source(cr);
-		cairo_paint_with_alpha(cr, 0.35);
-	}
-	free(list);
+	struct ghm_draw d = {
+		.size = sizeof d, .gc = &G, .voice = H->v,
+		.card = { card.x, card.y, card.w, card.h },
+		.head = { head.x, head.y, head.w, head.h },
+		.body = { in.x, in.y, in.w, in.h },
+		.edit = H->edit, .tap_min = TAP, .hit = module_hit,
+	};
+	CUR_CARD = ci;
+	c->mod->api->draw(c->inst, &d);
 }
 
 /* ---- a card ------------------------------------------------------------------------- */
@@ -760,14 +662,14 @@ static void paint_card(int ci, struct rect r)
 	char nb[128];
 	const char *name = card_name(H, c, nb, sizeof nb);
 	/* the header row: icon, name, then the pager or Arrange's buttons */
-	bool tall = H->edit || (c->nat != NAT_NONE);
+	bool tall = H->edit || c->mod;
 	double tc = tap(40); /* the header's controls: Arrange's buttons, an app widget's pager */
 	double hh = tall ? tap(grow(40, &v->lbl)) : grow(24, &v->lbl), cy = in.y + hh / 2, xr = in.x + in.w;
 	struct rect head = { in.x, in.y, in.w, hh };
 	if (H->edit) {
 		bool settings = card_has_settings(H, c);
-		bool sizes = c->nat != NAT_NONE || (c->m && c->m->nsizes > 1);
-		const char *size_icon = c->nat != NAT_NONE ? "height"
+		bool sizes = c->mod || (c->m && c->m->nsizes > 1);
+		const char *size_icon = c->mod ? "height"
 			: H->conf.w[ci].size == SIZE_WIDE ? "close_fullscreen" : "open_in_full";
 		struct rect b = sq(xr, cy, tc);
 		ctl_button(b, "close", true, A_CTL_REMOVE, ci);
@@ -778,15 +680,15 @@ static void paint_card(int ci, struct rect r)
 			ctl_button(b, "tune", true, A_CTL_SETTINGS, ci);
 		}
 		xr = b.x - 6;
-	} else if (c->nat != NAT_NONE) {
+	} else if (c->mod) {
 		xr -= tc + 8 + 30 + 4 + tc + 6; /* room for the pager (painted with the apps) */
 	}
 	ui_icon_material(&G, card_icon(c), 18, in.x + 9, cy, INK);
 	double lh = text_h(&v->lbl);
 	ui_text(&G, &v->lbl, name, in.x + 24, cy - lh / 2, 0, xr - in.x - 24, v->lblC, NULL);
 	struct rect bodyr = { in.x, in.y + hh + 6, in.w, in.h - hh - 6 };
-	if (c->nat != NAT_NONE)
-		paint_apps(c, ci, bodyr, r.h, head);
+	if (c->mod && c->inst)
+		paint_module(c, ci, bodyr, r.h, head, r);
 	else
 		paint_script(c, ci, bodyr);
 }
@@ -1031,24 +933,28 @@ static bool on_home(const char *ref)
 
 static int gallery_rows(struct srow *rows, int max)
 {
-	static const struct { const char *ref, *name, *icon, *blurb; } nat[3] = {
-		{ "home/favourites", "Favourite apps", "star", "Your favourites, in your order" },
-		{ "home/all-apps", "All apps", "apps", "Every app A–Z, with its own pager" },
-		{ "home/app-category", "App category", "category",
-		  "The apps of one category, picked in its settings; add as many as you like" },
-	};
 	int n = 0;
-	for (int i = 0; i < 3 && n < max; i++, n++) {
+	for (size_t i = 0; i < H->mods.n && n < max; i++, n++) {
+		const struct module *mo = &H->mods.e[i];
 		struct srow *r = &rows[n];
 		memset(r, 0, sizeof *r);
-		bool has = i < 2 && on_home(nat[i].ref);
-		r->icon = nat[i].icon;
-		snprintf(r->name, sizeof r->name, "%s", nat[i].name);
-		snprintf(r->sub, sizeof r->sub, "Built into Home · %s · 1, 2, 3 or 5 rows tall", nat[i].blurb);
+		const char *id = strchr(mo->ref, '/') + 1;
+		const char *origin = !strncmp(mo->ref, "home/", 5) ? "Built into Home" : "Module";
+		if (!mo->ok) {
+			r->icon = "error";
+			snprintf(r->name, sizeof r->name, "%s", mo->m.name ? mo->m.name : id);
+			snprintf(r->sub, sizeof r->sub, "%s · can't be added: %s", origin, mo->err);
+			continue;
+		}
+		bool has = !mo->m.multiple && on_home(mo->ref);
+		r->icon = mo->m.icon;
+		snprintf(r->name, sizeof r->name, "%s", mo->m.name);
+		snprintf(r->sub, sizeof r->sub, "%s · %s · 1, 2, 3 or 5 rows tall", origin,
+			 mo->m.description ? mo->m.description : "");
 		r->btn_icon = has ? "check" : "add";
 		r->btn_dim = has;
 		r->act = has ? A_NONE : A_GAL_ADD;
-		r->a = i;
+		r->a = (int)i;
 		r->act_on_button = true;
 	}
 	for (size_t e = 0; e < H->cat.n && n < max; e++, n++) {
@@ -1085,7 +991,7 @@ static int gallery_rows(struct srow *rows, int max)
 		r->btn_icon = has ? "check" : "add";
 		r->btn_dim = has;
 		r->act = has ? A_NONE : A_GAL_ADD;
-		r->a = 3 + (int)e;
+		r->a = (int)(H->mods.n + e);
 		r->act_on_button = true;
 	}
 	return n;

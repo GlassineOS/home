@@ -74,8 +74,8 @@ on the first commit after the tap.
   slot is a dashed frame with its alt text. Sources are still PNG, JPEG, WebP or GIF, measured from
   their header before decoding; another format, an animation, or over 20 MB or 40 million pixels
   keeps the frame.
-- Built-in widgets are installed in `/usr/share/glassine-home/widgets`; App category's settings
-  script in `/usr/share/glassine-home/native`. Favourites live in the layout file; the shell's old
+- Built-in script widgets are installed in `/usr/share/glassine-home/widgets`; widget modules (Home's own
+  app widgets, and any a package brings) in `/usr/lib/glassine-home/modules`, root-owned only: `docs/modules.md`. Favourites live in the layout file; the shell's old
   `~/.config/glassine-shell/favourites` is imported once, when Home starts without a layout file.
 - The layout file, `~/.config/glassine/home.conf`, is shared with Settings, which edits its
   favourites: its format and the rules for writing it (a lock, temp + fsync + rename) are in
