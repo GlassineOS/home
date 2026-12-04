@@ -7,7 +7,8 @@
  * source, its modification time and size, the slot size, the fit and the dithering.
  *
  * Sources: file:PATH (a file the widget's reads cover; the description check made
- * sure), cover:BOOK (the book's freedesktop thumbnail), icon:APP (the app's icon,
+ * sure), cover:BOOK (the book's freedesktop thumbnail: from the shared cache, else made by the
+ * system's thumbnailer for the book's type, thumb.c), icon:APP (the app's icon,
  * drawn on the main thread: the icon index belongs to it). A source is a still PNG, JPEG,
  * WebP or GIF, measured from its header before it is decoded; over 20 MB, over 40 million
  * pixels, another format, an animation or broken: the slot keeps its dashed frame and alt text.
@@ -26,11 +27,17 @@
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 
+#include "broker.h"
 #include "home.h"
+#include "thumb.h"
 
 struct job {
 	char key[64];
-	int fd;                /* the source, opened by the main thread */
+	int fd;                /* the source, opened by the main thread; -1 for a cover: the worker finds it */
+	char book[1100];       /* cover: the book */
+	bool cover, make;      /* make: the book is in the widget's reads, a thumbnailer may be run for it */
+	bool have_book;
+	long long book_mtime;  /* seconds, for the thumbnail's Thumb::MTime */
 	int w, h;
 	bool contain;
 	int dither;            /* 0 off, 1 blue, 2 bayer, 3 dizzy */
@@ -453,6 +460,27 @@ static void disk_put(const char *key, const unsigned char *g, int w, int h)
 		unlink(t);
 }
 
+/*
+ * A cover's thumbnail: in the shared cache, else made by the system's thumbnailer for the book's
+ * type (thumb.c; the widget's reads allowed it). -1: no cover, the slot keeps its frame.
+ */
+static int cover_open(const struct job *j)
+{
+	struct thumb_cfg cfg = { 0 };
+	char path[1100];
+	if (!thumb_find(j->book, j->have_book, j->book_mtime, &cfg, path, sizeof path)) {
+		if (!j->make || !j->have_book)
+			return -1;
+		enum thumb_status st = thumb_make(j->book, thumb_size_for(j->w, j->h), &cfg, path, sizeof path);
+		if (st != THUMB_OK) {
+			if (st == THUMB_UNSAFE)
+				fprintf(stderr, "glassine-home: no cover made: this system can't confine a thumbnailer\n");
+			return -1;
+		}
+	}
+	return open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+}
+
 static void *worker(void *arg)
 {
 	struct imgq *q = arg;
@@ -466,13 +494,16 @@ static void *worker(void *arg)
 		q->todo = j->next;
 		pthread_mutex_unlock(&q->mu);
 		j->grey = disk_get(j->key, j->w, j->h);
-		if (!j->grey) {
+		if (!j->grey && j->cover && j->fd < 0)
+			j->fd = cover_open(j);
+		if (!j->grey && j->fd >= 0) {
 			j->grey = img_prepare(j->fd, j->w, j->h, j->contain, j->dither, IMAGE_MAX_SOURCE_PX);
 			if (j->grey)
 				disk_put(j->key, j->grey, j->w, j->h);
 		}
 		j->failed = !j->grey;
-		close(j->fd);
+		if (j->fd >= 0)
+			close(j->fd);
 		pthread_mutex_lock(&q->mu);
 		j->next = q->done;
 		q->done = j;
@@ -511,7 +542,8 @@ void imgq_stop(struct imgq *q)
 		pthread_join(q->th, NULL);
 	for (struct job *j = q->todo, *n; j; j = n) {
 		n = j->next;
-		close(j->fd);
+		if (j->fd >= 0)
+			close(j->fd);
 		free(j);
 	}
 	for (struct job *j = q->done, *n; j; j = n) {
@@ -653,11 +685,25 @@ void img_request(struct home *h, struct card *c, int i, const struct value *item
 	const char *s = src->u.s.p;
 	char path[1100] = "";
 	long long mtime = 0, size = 0;
+	const char *book = NULL;
+	bool have_book = false;
+	long long book_mtime = 0;
 	if (!strncmp(s, "file:", 5)) {
 		snprintf(path, sizeof path, "%s", s + 5);
 	} else if (!strncmp(s, "cover:", 6)) {
-		if (!img_cover_path(s + 6, path, sizeof path))
-			path[0] = 0;
+		/*
+		 * The slot is the book's, not a thumbnail file's: the same cover keeps its key between
+		 * the miss and the cover made for it, so a filled slot is never emptied again. The book is
+		 * only looked at here (stat); the worker finds or makes its thumbnail.
+		 */
+		book = s + 6;
+		struct stat bs;
+		if (lstat(book, &bs) == 0 && S_ISREG(bs.st_mode)) {
+			have_book = true;
+			mtime = (long long)bs.st_mtim.tv_sec * 1000000000LL + bs.st_mtim.tv_nsec;
+			size = (long long)bs.st_size;
+			book_mtime = (long long)bs.st_mtime;
+		}
 	} else if (strncmp(s, "icon:", 5)) {
 		return;
 	}
@@ -671,13 +717,13 @@ void img_request(struct home *h, struct card *c, int i, const struct value *item
 		ssize_t n = fd >= 0 ? readlink(link, real, sizeof real - 1) : -1;
 		if (n > 0)
 			real[n] = 0;
-		if (fd >= 0 && !strncmp(s, "file:", 5) && (n <= 0 || strcmp(real, path))) {
+		if (fd >= 0 && (n <= 0 || strcmp(real, path))) {
 			close(fd);
 			fd = -1;
 		}
 	}
 	struct stat st;
-	if (fd >= 0 && fstat(fd, &st) == 0) {
+	if (!book && fd >= 0 && fstat(fd, &st) == 0) {
 		mtime = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 		size = (long long)st.st_size;
 	}
@@ -709,17 +755,43 @@ void img_request(struct home *h, struct card *c, int i, const struct value *item
 		cache_put(q, key, im->surf, im->failed);
 		return;
 	}
-	if (fd < 0) {
-		im->failed = true;
-		return;
+	if (fd < 0 && !(book && have_book)) {
+		/* a file that can't be opened, or a cover whose book isn't there to make one for:
+		 * a thumbnail the book left behind in the cache is still shown */
+		char tp[1100];
+		if (book) {
+			struct thumb_cfg cfg = { 0 };
+			if (thumb_find(book, false, 0, &cfg, tp, sizeof tp))
+				fd = open(tp, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+		}
+		if (fd < 0) {
+			im->failed = true;
+			return;
+		}
 	}
 	struct job *j = calloc(1, sizeof *j);
 	if (!j) {
-		close(fd);
+		if (fd >= 0)
+			close(fd);
 		return;
 	}
 	snprintf(j->key, sizeof j->key, "%s", key);
 	j->fd = fd;
+	if (book && have_book) {
+		/* a thumbnailer may be run only for a book the widget could read itself */
+		struct broker b;
+		bool allowed = false;
+		if (c->m) {
+			broker_init(&b, c->m, NULL);
+			allowed = broker_allowed(&b, book);
+			broker_free(&b);
+		}
+		snprintf(j->book, sizeof j->book, "%s", book);
+		j->cover = true;
+		j->make = allowed;
+		j->have_book = true;
+		j->book_mtime = book_mtime;
+	}
 	j->w = w;
 	j->h = hh;
 	j->contain = contain;

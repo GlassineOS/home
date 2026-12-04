@@ -125,6 +125,17 @@ later with one partial refresh of that rectangle only; nothing else moves.
   ready shows a dashed frame with its alt text. Results are cached by source, its date or ETag, slot size and
   dithering. Sources are local only: a listed file, an ebook's cover, an app's icon. Over 20 MB or
   broken: the frame and alt text stay.
+  An ebook's cover comes from the system's shared thumbnail cache. When it isn't there (or is out of date
+  for the book), and the book is inside the widget's reads, Home has it made by the thumbnailer the system
+  has installed for the book's file type, in the background and outside the run's budget; Home itself knows
+  no ebook format. The thumbnailer runs with no network, with none of the user's files readable but that
+  book, with writing allowed only to one private scratch folder, and with a time limit and limits on its
+  memory and output size; Home checks what it made before it enters the cache. No thumbnailer for the type,
+  a system that can't confine one, or a failed, over-time or invalid run: the frame and alt text stay. The
+  cover is stored where the shared thumbnail convention puts it, so other programs find it too; a book whose
+  thumbnailer failed is recorded there in the convention's failed-thumbnail place, so it isn't tried again on
+  every appearance until the book changes. Nothing is recorded when there is no thumbnailer or no
+  confinement, so installing one later helps at once.
 - **FR-028**: Places: a read may start with a named place instead of a fixed folder. The one place so far is
   the user's books folder (`{books}`), a user setting that defaults to `~/Books`; a widget may read all of it
   (KOReader's book metadata lives beside the books). Home resolves the place from the setting before it checks
@@ -217,6 +228,15 @@ Device-neutral (grid and sizes follow the screen's logical size). No device risk
 - Host: the layout file shared: an outside change of favourites (with the lock held and without) reloads and
   redraws only the Favourite apps card; Home's write waits for the lock and is tried again when it can't have it
   or fails; a broken or newer file, at start or from outside, is neither loaded nor overwritten (and never renamed).
+- Host: book covers: a cover already in the shared cache is used without running anything; a miss runs the
+  installed thumbnailer for the file's type and the cover appears in its slot after one partial refresh of that
+  slot; the result sits in the shared cache with the convention's URI and modification-time keys, and a book
+  changed since is made again; a failing thumbnailer is recorded as failed and not run again for that book
+  until it changes; no thumbnailer (or none for the type) leaves the frame and records nothing; a thumbnailer
+  that tries the network, reads another file, writes outside its scratch folder, runs too long or writes too
+  much is stopped; a book outside the widget's reads gets no thumbnailer run. The thumbnailers shipped with
+  Home are tested on generated books: a broken, hostile (compression bomb, paths out of the book, huge image)
+  or coverless ebook gives no cover and no crash.
 - Hardware (supervised): Home from the bar, open an app, Arrange, add a widget, Continue reading with a real book.
 
 ## Out of scope

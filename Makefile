@@ -31,6 +31,8 @@ TESTS := value pack manifest desc sched conf catalog places sandbox module
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
 SCREEN := apps core scene images frames modreg modhost
 SCREEN_OBJ := $(SCREEN:%=$(O)/%.o)
+# book covers from the system's thumbnailers (src/thumb.c): confinement in seccomp.o, PNG checks with cairo
+SCREEN_OBJ += $(O)/thumb.o
 
 ifeq ($(UI_SYSTEM),1)
 UI_STAGE :=
@@ -44,7 +46,7 @@ UI_DEP := $(UI_STAGE)/lib/pkgconfig/glassine-ui.pc
 UI_ENV := PKG_CONFIG_PATH=$(UI_STAGE)/lib/pkgconfig
 UI_RPATH := -Wl,-rpath,$(UI_STAGE)/lib
 endif
-SCREEN_PKGS := glassine-ui pangocairo gdk-pixbuf-2.0 glib-2.0
+SCREEN_PKGS := glassine-ui pangocairo gdk-pixbuf-2.0 glib-2.0 gio-2.0
 SCREEN_CFLAGS = $(shell $(UI_ENV) $(PKG_CONFIG) --cflags $(SCREEN_PKGS))
 SCREEN_LIBS = $(shell $(UI_ENV) $(PKG_CONFIG) --libs $(SCREEN_PKGS)) -lpthread
 
@@ -80,7 +82,33 @@ $(O)/testmod/module/$(1)/module.so: test/modules/fixture.c include/glassine-home
 endef
 $(foreach m,$(TESTMODS),$(eval $(call TESTMODRULE,$(word 1,$(subst :, ,$(m))),$(word 2,$(subst :, ,$(m))))))
 
-all: $(O)/glassine-home-run $(HOME_BIN) $(MOD_SO)
+# the thumbnailers Home's covers need (thumbnailers/): an EPUB one (libzip, libjpeg) and a PDF one (a
+# script around pdftoppm); installed apart from Home, as glassine-home-thumbnailers
+ifeq ($(shell $(PKG_CONFIG) --exists libzip libjpeg && echo yes),yes)
+EPUB_BIN := $(O)/glassine-epub-thumbnailer
+endif
+THUMB_PKGS := libzip libjpeg glib-2.0 cairo
+
+all: $(O)/glassine-home-run $(HOME_BIN) $(MOD_SO) $(EPUB_BIN)
+
+$(O)/glassine-epub-thumbnailer: thumbnailers/glassine-epub-thumbnailer.c | $(O)
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags $(THUMB_PKGS)) -o $@ $< $(shell $(PKG_CONFIG) --libs $(THUMB_PKGS))
+
+# test helpers: the books (generated), a thumbnailer that misbehaves on request
+$(O)/mkbooks: test/mkbooks.c | $(O)
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags $(THUMB_PKGS) cairo) -o $@ $< $(shell $(PKG_CONFIG) --libs $(THUMB_PKGS) cairo)
+$(O)/fake-thumbnailer: test/fake-thumbnailer.c | $(O)
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags cairo) -o $@ $< $(shell $(PKG_CONFIG) --libs cairo)
+$(O)/test_thumb: test/test_thumb.c $(O)/thumb.o $(O)/seccomp.o test/t.h | $(O)
+	$(CC) $(CFLAGS) $(shell $(PKG_CONFIG) --cflags glib-2.0 gio-2.0 cairo) -o $@ $< $(O)/thumb.o $(O)/seccomp.o \
+	    $(shell $(PKG_CONFIG) --libs glib-2.0 gio-2.0 cairo) $(LDLIBS)
+$(O)/test_covers: test/test_covers.c test/test_home.c $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(LUA_CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) \
+	    $(SCREEN_LIBS) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
+check-covers: $(O)/test_covers $(O)/mkbooks $(O)/glassine-epub-thumbnailer $(O)/fake-thumbnailer
+	@FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_covers
+check-thumb: $(O)/test_thumb $(O)/fake-thumbnailer $(EPUB_BIN:%=$(O)/mkbooks)
+	./$(O)/test_thumb
 
 $(O)/%.o: src/%.c src/*.h | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) -c -o $@ $<
@@ -143,7 +171,7 @@ $(O):
 	mkdir -p $@
 
 # test_home renders every Home board into out/renders (see test/test_home.c)
-check: $(TESTS:%=$(O)/test_%) $(O)/test_home all $(HOME_TEST_BIN)
+check: $(TESTS:%=$(O)/test_%) $(O)/test_home all $(HOME_TEST_BIN) check-thumb check-covers
 	@set -e; for t in $(TESTS); do ./$(O)/test_$$t; done; sh test/reading.sh; sh test/resize.sh; sh test/scale.sh; sh test/seat-caps.sh; sh test/content.sh
 	@FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_home
 
@@ -159,7 +187,15 @@ install: all
 	sed -e 's|@PREFIX@|$(PREFIX)|' -e 's|@VERSION@|$(MODULE_ABI)|' include/glassine-home/glassine-home-module.pc.in \
 	    > $(DESTDIR)$(PREFIX)/lib/pkgconfig/glassine-home-module.pc
 
+# the thumbnailers and their .thumbnailer files, for the glassine-home-thumbnailers package
+install-thumbnailers: all
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/thumbnailers
+	install -m 755 thumbnailers/glassine-pdf-thumbnailer $(DESTDIR)$(PREFIX)/bin/
+	install -m 644 thumbnailers/glassine-pdf.thumbnailer $(DESTDIR)$(PREFIX)/share/thumbnailers/
+	$(if $(EPUB_BIN),install -m 755 $(EPUB_BIN) $(DESTDIR)$(PREFIX)/bin/)
+	$(if $(EPUB_BIN),install -m 644 thumbnailers/glassine-epub.thumbnailer $(DESTDIR)$(PREFIX)/share/thumbnailers/)
+
 clean:
 	rm -rf $(O)
 
-.PHONY: all check install clean
+.PHONY: all check check-thumb check-covers install install-thumbnailers clean

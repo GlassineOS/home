@@ -157,4 +157,12 @@ void child_main(int sock, const struct run_req *req, size_t len, uint64_t as_lim
 /* Installs the seccomp allowlist for a child whose only socket is fd `sock` (seccomp.c). */
 bool seccomp_install(int sock);
 
+
+/*
+ * The profile of a confined external program (a thumbnailer, thumb.c), installed just before
+ * execve: no sockets of any kind, no io_uring, no ptrace, no mounts, no keyrings, no bpf. The
+ * calls fail with EPERM, they don't kill. Inherited across exec. Files are Landlock's job.
+ */
+bool seccomp_install_confined(void);
+
 #endif

@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# glassine-pdf-thumbnailer SIZE BOOK.pdf OUT.png
+#
+# A freedesktop thumbnailer (see glassine-pdf.thumbnailer): page 1 of the PDF, its long side
+# SIZE pixels, as a PNG, made by poppler's pdftoppm. Home runs it confined (no network, only the
+# book readable, one scratch folder, time and memory limits).
+set -eu
+
+if [ $# -ne 3 ]; then
+	echo "usage: glassine-pdf-thumbnailer SIZE BOOK.pdf OUT.png" >&2
+	exit 2
+fi
+size=$1
+in=$2
+out=$3
+case $size in
+'' | *[!0-9]*)
+	echo "glassine-pdf-thumbnailer: bad size" >&2
+	exit 2
+	;;
+esac
+case $out in
+*.png) ;;
+*)
+	echo "glassine-pdf-thumbnailer: the output must end in .png" >&2
+	exit 2
+	;;
+esac
+# a name that starts with "-" is a file, not an option
+case $in in
+/*) ;;
+*) in=./$in ;;
+esac
+
+exec pdftoppm -png -singlefile -f 1 -l 1 -scale-to "$size" "$in" "${out%.png}"

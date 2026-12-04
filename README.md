@@ -73,7 +73,9 @@ on the first commit after the tap.
   slot size and the dithering, in memory and in `~/.cache/glassine-home/images`. Until then the
   slot is a dashed frame with its alt text. Sources are still PNG, JPEG, WebP or GIF, measured from
   their header before decoding; another format, an animation, or over 20 MB or 40 million pixels
-  keeps the frame.
+  keeps the frame. A `cover:` book with no thumbnail in the shared cache gets one made by the
+  system's thumbnailer for its type (`src/thumb.c`, `thumbnailers/`; confined with Landlock and
+  seccomp, see `docs/widgets.md`), in the same worker, outside the widget's run.
 - Built-in script widgets are installed in `/usr/share/glassine-home/widgets`; widget modules (Home's own
   app widgets, and any a package brings) in `/usr/lib/glassine-home/modules`, root-owned only: `docs/modules.md`. Favourites live in the layout file; the shell's old
   `~/.config/glassine-shell/favourites` is imported once, when Home starts without a layout file.
