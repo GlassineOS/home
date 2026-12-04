@@ -136,13 +136,27 @@ and can't be tapped; Home shows it again as usual once the app is installed.
 
 Image slots: `src` is `file:PATH` (inside `reads`), `cover:PATH` (an ebook's cover: an absolute
 path without `.` or `..` parts, outside `/proc`, `/sys`, `/dev` and `/run`; Home shows the book's
-freedesktop thumbnail, as a file manager or KOReader makes it, and doesn't open the book) or `icon:APP`;
+freedesktop thumbnail from the shared cache, as a file manager or KOReader makes it; when it isn't
+there and the book is inside `reads`, Home has the system's thumbnailer for the book's type make it,
+see below) or `icon:APP`;
 no network sources. `h` (and `w` when `side` is set) are whole pixels from 1 to 2000; Home clamps
 them to the card. `side` is `"left"`, `"right"` or absent/`"none"` (full width); `fit` is `"cover"`
 (default) or `"contain"`; `alt` is required (shown in the dashed frame until the image is ready).
 A source is a still PNG, JPEG, WebP or GIF; Home reads its size from the file's header before it
 decodes anything. Another format, an animation (APNG, an animated WebP or GIF), a source over 20 MB
 or over 40 million pixels (8000 x 5000, say), or one that is broken, keeps the dashed frame.
+
+A `cover:` book without a thumbnail in the cache (`$XDG_CACHE_HOME/thumbnails`, the freedesktop
+convention) is made one in the background, outside the run: Home looks in the `thumbnailers/` folder
+of the XDG data dirs for a `.thumbnailer` file whose `MimeType` is the book's type and runs its `Exec`
+line (`%i` `%u` `%o` `%s`). Home knows no book format; `glassine-home-thumbnailers` ships one for EPUB
+(`glassine-epub-thumbnailer`) and one for PDF (`glassine-pdf-thumbnailer`, around `pdftoppm`). The
+program runs confined: no network, no user file readable but that book, writing only in a private
+scratch folder, 10 s, 1.5 GiB of memory, 8 MiB of output (Landlock and seccomp; a system without
+Landlock makes no covers). The PNG it wrote is checked, given its `Thumb::URI` and `Thumb::MTime` keys
+and stored in the cache; a failed run is recorded under `thumbnails/fail/glassine-home-1/`, so the
+book is not tried again until it changes. No thumbnailer for the type: nothing is recorded. Only
+books inside the widget's `reads` get a thumbnailer run.
 
 ## Settings: widget.edit.lua
 
