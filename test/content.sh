@@ -11,7 +11,7 @@
 # Without such a sway or the wlr-protocols XML: skipped.
 set -eu
 top=$(pwd)
-home="$top/out/glassine-home"
+home="$top/out/glassine-home-test"
 sway=${GLASSINE_TEST_SWAY:-$(command -v sway-glassine || :)}
 vp_xml=${WLR_PROTOCOLS:-/usr/share/wlr-protocols}/unstable/wlr-virtual-pointer-unstable-v1.xml
 if [ -z "$sway" ] || [ ! -f "$vp_xml" ]; then
@@ -52,7 +52,7 @@ fails=0
 run() { # LOG [ENV=VALUE]: Home, tapped on a grid over the window
 	log=$1
 	shift
-	env GLASSINE_HOME_WIDGETS="$top/widgets" GLASSINE_HOME_NATIVE="$top/native" GLASSINE_HOME_SYSTEM_WIDGETS="$t/none" \
+	env GLASSINE_HOME_WIDGETS="$top/widgets" GLASSINE_HOME_MODULES="$top/out/modules" GLASSINE_HOME_SYSTEM_WIDGETS="$t/none" \
 		GLASSINE_HOME_LAUNCH=true GLASSINE_HOME_HIDE=true GLASSINE_HOME_EINK_CONF="$t/none" \
 		WAYLAND_DEBUG=1 "$@" "$home" >"$log" 2>&1 &
 	home_pid=$!

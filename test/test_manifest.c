@@ -168,5 +168,23 @@ int main(void)
 	parse_ok();
 	parse_errors();
 	durations();
+	/* the keys only a module's manifest has: refused in a script widget's, read in a module's */
+	{
+		static const char base[] = "name = \"M\"\nicon = \"apps\"\nsizes = [\"wide\"]\n";
+		char text[512], err[256];
+		struct manifest m;
+		snprintf(text, sizeof text, "%srows = 3\n", base);
+		CHECK(!manifest_parse(text, strlen(text), &m, err, sizeof err) && strstr(err, "rows: unknown key"));
+		snprintf(text, sizeof text, "%smultiple = true\n", base);
+		CHECK(!manifest_parse(text, strlen(text), &m, err, sizeof err) && strstr(err, "multiple: unknown key"));
+		snprintf(text, sizeof text, "%srows = 3\nmultiple = true\norder = 5\n", base);
+		CHECK(manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true));
+		CHECK_INT(m.rows, 3);
+		CHECK(m.multiple);
+		CHECK_INT(m.order, 5);
+		manifest_free(&m);
+		snprintf(text, sizeof text, "%srows = 4\n", base);
+		CHECK(!manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true) && strstr(err, "rows: 1, 2, 3 or 5"));
+	}
 	return t_done("manifest");
 }

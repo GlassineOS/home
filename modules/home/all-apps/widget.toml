@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# All apps: one of Home's own widgets, a module (module.so, drawn natively). The manifest is
+# data, as a script widget's; sizes is unused for modules (their height is rows, in the layout file).
+name = "All apps"
+icon = "apps"
+description = "Every app A–Z, with its own pager"
+sizes = ["wide"]
+order = 20
+rows = 3

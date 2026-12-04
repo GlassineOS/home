@@ -163,16 +163,25 @@ static const struct value *want(const struct value *root, const char *key, enum 
 
 bool manifest_parse(const char *text, size_t len, struct manifest *m, char *err, size_t errlen)
 {
+	return manifest_parse_ex(text, len, m, err, errlen, false);
+}
+
+bool manifest_parse_ex(const char *text, size_t len, struct manifest *m, char *err, size_t errlen, bool module)
+{
 	memset(m, 0, sizeof *m);
 	struct value *root = toml_parse(text, len, err, errlen);
 	if (!root)
 		return false;
 	bool ok = true;
 	static const char *const known[] = { "format", "name", "icon", "description", "sizes", "reads", "refresh", "props" };
+	static const char *const module_only[] = { "rows", "multiple", "order" };
 	for (size_t i = 0; i < root->u.m.n && ok; i++) {
 		bool k = false;
 		for (size_t j = 0; j < sizeof known / sizeof *known; j++)
 			if (!strcmp(root->u.m.k[i], known[j]))
+				k = true;
+		for (size_t j = 0; module && j < sizeof module_only / sizeof *module_only; j++)
+			if (!strcmp(root->u.m.k[i], module_only[j]))
 				k = true;
 		if (!k)
 			ok = fail(err, errlen, "%s: unknown key", root->u.m.k[i]);
@@ -266,6 +275,21 @@ bool manifest_parse(const char *text, size_t len, struct manifest *m, char *err,
 		if (ok && m->on_change && !m->nreads)
 			ok = fail(err, errlen, "%s: on_change needs files in reads", "refresh");
 	}
+	if (ok && module && (v = want(root, "rows", V_INT, false, err, errlen, &ok))) {
+		if (v->u.i != 1 && v->u.i != 2 && v->u.i != 3 && v->u.i != 5)
+			ok = fail(err, errlen, "%s: 1, 2, 3 or 5", "rows");
+		else
+			m->rows = (int)v->u.i;
+	}
+	m->order = 100;
+	if (ok && module && (v = want(root, "order", V_INT, false, err, errlen, &ok))) {
+		if (v->u.i < 0 || v->u.i > 1000)
+			ok = fail(err, errlen, "%s: 0 to 1000", "order");
+		else
+			m->order = (int)v->u.i;
+	}
+	if (ok && module && (v = want(root, "multiple", V_BOOL, false, err, errlen, &ok)))
+		m->multiple = v->u.b;
 	m->props = v_map();
 	if (ok && (v = want(root, "props", V_MAP, false, err, errlen, &ok))) {
 		if (v->u.m.n > MAX_PROPS)
@@ -290,6 +314,11 @@ bool manifest_parse(const char *text, size_t len, struct manifest *m, char *err,
 
 bool manifest_load(const char *dir, struct manifest *m, char *err, size_t errlen)
 {
+	return manifest_load_ex(dir, m, err, errlen, false);
+}
+
+bool manifest_load_ex(const char *dir, struct manifest *m, char *err, size_t errlen, bool module)
+{
 	char path[4096];
 	memset(m, 0, sizeof *m);
 	snprintf(path, sizeof path, "%s/widget.toml", dir);
@@ -308,12 +337,12 @@ bool manifest_load(const char *dir, struct manifest *m, char *err, size_t errlen
 		free(text);
 		return fail(err, errlen, "widget.toml: %s", "read failed");
 	}
-	bool ok = manifest_parse(text, (size_t)n, m, err, errlen);
+	bool ok = manifest_parse_ex(text, (size_t)n, m, err, errlen, module);
 	free(text);
 	if (!ok)
 		return false;
 	snprintf(path, sizeof path, "%s/widget.lua", dir);
-	if (access(path, R_OK)) {
+	if (!module && access(path, R_OK)) {
 		manifest_free(m);
 		return fail(err, errlen, "widget.lua: %s", "missing");
 	}

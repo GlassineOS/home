@@ -176,8 +176,9 @@ static void setup(void)
 	setenv("GLASSINE_HOME_SYSTEM_WIDGETS", v, 1);
 	snprintf(v, sizeof v, "%s/test/screen/user-widgets", top);
 	setenv("GLASSINE_HOME_USER_WIDGETS", v, 1);
-	snprintf(v, sizeof v, "%s/native", top);
-	setenv("GLASSINE_HOME_NATIVE", v, 1);
+	snprintf(v, sizeof v, "%s/out/modules", top);
+	setenv("GLASSINE_HOME_MODULES", v, 1);
+	gh_module_trusted_uid = geteuid(); /* the test's own build, not root's */
 	snprintf(v, sizeof v, "%s/home.conf", T);
 	setenv("GLASSINE_HOME_CONF", v, 1);
 	snprintf(v, sizeof v, "%s/eink.conf", T);
@@ -263,11 +264,25 @@ static void loop(struct home *h, bool images, int for_ms, int watch_card, bool *
 	}
 }
 
+/* an app tile is a module's area that answers a hold; the app it opens is what a tap on it answers */
+#define A_APP A_MODULE
+static const char *hit_app(const struct home *h, int i)
+{
+	const struct hit *t = &h->hits[i];
+	if (t->act != A_MODULE || !t->hold || t->a < 0 || (size_t)t->a >= h->ncards)
+		return NULL;
+	struct ghm_action a = card_module_act(&((struct home *)h)->cards[t->a], false, &t->r);
+	return a.kind == GHM_OPEN_APP ? a.app : NULL;
+}
+
 static int find_hit(const struct home *h, enum act act, int a, const char *id)
 {
-	for (int i = 0; i < h->nhits; i++)
-		if (h->hits[i].act == act && (a < 0 || h->hits[i].a == a) && (!id || !strcmp(h->hits[i].id, id)))
+	for (int i = 0; i < h->nhits; i++) {
+		if (h->hits[i].act != act || (a >= 0 && h->hits[i].a != a))
+			continue;
+		if (!id || (act == A_MODULE ? hit_app(h, i) && !strcmp(hit_app(h, i), id) : !strcmp(h->hits[i].id, id)))
 			return i;
+	}
 	return -1;
 }
 
@@ -601,7 +616,7 @@ static void boards(struct zygote *z, const char *voice, bool landscape)
 	CHECK(h.cards[C_READING].img[0].queued && !h.cards[C_READING].img[0].surf);
 	CHECK(h.cards[C_SKY].img[0].queued || !card_on_page(&h, C_SKY));
 	for (size_t i = 0; i < h.ncards; i++)
-		if (h.cards[i].m && h.cards[i].nat == NAT_NONE && h.cards[i].st.last != RUN_OK)
+		if (h.cards[i].m && !h.cards[i].mod && h.cards[i].st.last != RUN_OK)
 			fprintf(stderr, "test_home: card %zu: %s\n", i, h.cards[i].fail);
 
 	loop(&h, true, 0, -1, NULL);
@@ -747,13 +762,13 @@ static void commands(struct zygote *z)
 		for (int j = 0; j < h.nhits; j++)
 			if (h.hits[j].focus && fi++ == h.focus)
 				k = j;
-		if (k >= 0 && h.hits[k].act == A_APP) {
+		if (k >= 0 && hit_app(&h, k)) {
 			n = 1;
 			home_key(&h, K_ENTER);
 			home_tick(&h);
 			CHECK_INT(log_lines(l, 5), 5);
 			char w2[600];
-			snprintf(w2, sizeof w2, "launch %s new", h.hits[k].id);
+			snprintf(w2, sizeof w2, "launch %s new", hit_app(&h, k));
 			CHECK_STR(l[4], w2);
 			break;
 		}
@@ -2230,6 +2245,45 @@ static void conf_dir_gone(struct zygote *z)
 }
 
 
+/* ---- widget modules: a card that changes by itself, and the ones that fail ---------- */
+
+static void module_cards(struct zygote *z)
+{
+	setenv("GLASSINE_HOME_VOICE", "white", 1);
+	char mods[2048], conf[2048], old_mods[2048];
+	snprintf(old_mods, sizeof old_mods, "%s", getenv("GLASSINE_HOME_MODULES"));
+	snprintf(mods, sizeof mods, "%s/out/testmod", top);
+	snprintf(conf, sizeof conf, "%s/home.conf", T);
+	setenv("GLASSINE_HOME_MODULES", mods, 1);
+	put(conf, "version = 1\n"
+		  "[[widget]]\nuuid = \"00000000-0000-4000-8000-0000000000a1\"\nwidget = \"module/counter\"\nsize = 1\n"
+		  "[[widget]]\nuuid = \"00000000-0000-4000-8000-0000000000a2\"\nwidget = \"module/initfail\"\nsize = 1\n"
+		  "[[widget]]\nuuid = \"00000000-0000-4000-8000-0000000000a3\"\nwidget = \"module/nosym\"\nsize = 1\n"
+		  "[[widget]]\nuuid = \"00000000-0000-4000-8000-0000000000a4\"\nwidget = \"module/major2\"\nsize = 1\n");
+	struct home h;
+	start(&h, z);
+	CHECK_INT(h.ncards, 4);
+	/* a module that fails to start leaves a card that says why, and Home goes on */
+	CHECK(h.cards[0].inst != NULL);
+	CHECK(h.cards[1].inst == NULL && h.cards[1].mod && strstr(h.cards[1].fail, "no display for this"));
+	CHECK(h.cards[2].inst == NULL && strstr(h.cards[2].fail, "no ghm_module_entry"));
+	CHECK(h.cards[3].inst == NULL && strstr(h.cards[3].fail, "version 2"));
+	char d[512];
+	/* a tap is handed to the module; its answer "changed" redraws that card and no other */
+	CHECK(find_hit(&h, A_MODULE, 0, NULL) >= 0);
+	CHECK(find_hit(&h, A_MODULE, 1, NULL) < 0);
+	CHECK(act(&h, A_MODULE, 0, d, sizeof d));
+	CHECK_STR(d, "card0");
+	/* the module's own wake (an interval, a file, Home appearing) says it changed: one partial paint */
+	home_appear(&h);
+	loop(&h, true, 1500, -1, NULL);
+	CHECK(h.cards[0].inst != NULL);
+	home_free(&h);
+	setenv("GLASSINE_HOME_MODULES", old_mods, 1);
+	reset();
+}
+
+
 /* ---- the size of the interface (GlassineOS/shell spec 012) --------------------------- */
 
 /* Home on a panel of 1404 x 1872 device px, 157 x 209 mm, at each interface size, in every
@@ -2363,6 +2417,7 @@ int main(void)
 	bad_start(&z);
 	conf_conflicts(&z);
 	conf_dir_gone(&z);
+	module_cards(&z);
 	zygote_stop(&z);
 	printf("renders in out/renders/\n");
 	return t_done("home");

@@ -76,8 +76,8 @@ on the first commit after the tap.
   keeps the frame. A `cover:` book with no thumbnail in the shared cache gets one made by the
   system's thumbnailer for its type (`src/thumb.c`, `thumbnailers/`; confined with Landlock and
   seccomp, see `docs/widgets.md`), in the same worker, outside the widget's run.
-- Built-in widgets are installed in `/usr/share/glassine-home/widgets`; App category's settings
-  script in `/usr/share/glassine-home/native`. Favourites live in the layout file; the shell's old
+- Built-in script widgets are installed in `/usr/share/glassine-home/widgets`; widget modules (Home's own
+  app widgets, and any a package brings) in `/usr/lib/glassine-home/modules`, root-owned only: `docs/modules.md`. Favourites live in the layout file; the shell's old
   `~/.config/glassine-shell/favourites` is imported once, when Home starts without a layout file.
 - The layout file, `~/.config/glassine/home.conf`, is shared with Settings, which edits its
   favourites: its format and the rules for writing it (a lock, temp + fsync + rename) are in

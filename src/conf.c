@@ -59,7 +59,7 @@ static bool uuid_valid(const char *s)
 
 bool conf_widget_ref_valid(const char *ref)
 {
-	static const char *const src[] = { "builtin/", "system/", "user/", "home/" };
+	static const char *const src[] = { "builtin/", "system/", "user/", "home/", "module/" };
 	for (size_t i = 0; i < sizeof src / sizeof *src; i++) {
 		size_t n = strlen(src[i]);
 		if (!strncmp(ref, src[i], n))

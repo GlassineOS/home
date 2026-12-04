@@ -32,11 +32,18 @@ struct manifest {
 	bool on_change;        /* run when a file read in the last run changes */
 	long every_s;          /* interval in seconds, 0 for none */
 	struct value *props;   /* map of setting -> default (string, int, float or bool) */
+	int rows;              /* modules: the height of a new card in rows (1, 2, 3 or 5; 0: Home's) */
+	int order;             /* modules: where the gallery lists it (small first, then by name) */
+	bool multiple;         /* modules: may be added more than once */
 	bool has_edit;         /* widget.edit.lua exists (set by manifest_load) */
 };
 
 /* Parses widget.toml text. Returns false with a message ("line N: ..." or "key: ...") in err. */
 bool manifest_parse(const char *text, size_t len, struct manifest *m, char *err, size_t errlen);
+
+/* The same; module = a widget module's manifest: it may have rows and multiple, and needs no widget.lua. */
+bool manifest_parse_ex(const char *text, size_t len, struct manifest *m, char *err, size_t errlen, bool module);
+bool manifest_load_ex(const char *dir, struct manifest *m, char *err, size_t errlen, bool module);
 
 /* Reads DIR/widget.toml (at most 64 KiB) and checks that DIR/widget.lua exists. */
 bool manifest_load(const char *dir, struct manifest *m, char *err, size_t errlen);
