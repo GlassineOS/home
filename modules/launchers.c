@@ -4,9 +4,9 @@
  * (glassine-home/module.h): Favourite apps (LAUNCH_FAV), All apps (LAUNCH_ALL) and
  * App category (LAUNCH_CAT). The same source is built three times, one per widget.
  *
- * Each shows as many rows of four apps as its height holds, pages the rest with its
- * own pager (in the card's header), opens an app on a tap and asks for the app menu on
- * a hold.
+ * Each shows as many apps as its card holds (as many to a row as the width allows),
+ * pages the rest with its own pager (in the card's header), opens an app on a tap and
+ * asks for the app menu on a hold.
  */
 #include <math.h>
 #include <stdio.h>
@@ -22,7 +22,16 @@
 #error "build with -DLAUNCH_MODE=0 (favourites), 1 (all apps) or 2 (app category)"
 #endif
 
+#define TILE_W 88 /* a tile's width with its gap, design px */
+
 struct tile { struct ghm_rect r; char id[256]; };
+
+/* the tiles of a row in a body of this width */
+static int columns(double body_w)
+{
+	int c = (int)floor((body_w + 8) / TILE_W);
+	return c < 1 ? 1 : c;
+}
 
 struct inst {
 	const struct ghm_host *host;
@@ -143,7 +152,8 @@ static void m_draw(void *p, const struct ghm_draw *d)
 	int rows = (int)floor((d->card.h - 20 - head.h) / ui_grow(94, &nf, 1, 1.3));
 	if (rows < 1)
 		rows = 1;
-	int per = rows * 4, npg = n ? (int)((n + per - 1) / per) : 1;
+	int cols = columns(body.w);
+	int per = rows * cols, npg = n ? (int)((n + per - 1) / per) : 1;
 	int page = host->page(host->ctx);
 	int cl = page >= npg ? npg - 1 : page;
 	if (cl < 0)
@@ -182,12 +192,12 @@ static void m_draw(void *p, const struct ghm_draw *d)
 	cairo_t *cr = g->cr;
 	if (d->edit && g->paint)
 		cairo_push_group(cr);
-	double tw = (body.w - 3 * 4) / 4, th = (body.h - (rows - 1) * 4) / rows;
+	double tw = (body.w - (cols - 1) * 4) / cols, th = (body.h - (rows - 1) * 4) / rows;
 	double nh = text_h(g, &nf), oh = text_h(g, &v->appCatFont);
 	const char *menu = host->menu_app(host->ctx);
 	for (int k = 0; k < per && (size_t)(page * per + k) < n; k++) {
 		const struct ghm_app *a = &list[page * per + k];
-		struct ghm_rect t = { body.x + (k % 4) * (tw + 4), body.y + (k / 4) * (th + 4), tw, th };
+		struct ghm_rect t = { body.x + (k % cols) * (tw + 4), body.y + (k / cols) * (th + 4), tw, th };
 		bool origin = a->twin && th >= 48 + 5 + nh + oh;
 		double block = 48 + 5 + nh + (origin ? oh : 0), top = t.y + (th - block) / 2;
 		struct ghm_rect ib = { t.x + (tw - 48) / 2, top, 48, 48 };
@@ -210,6 +220,21 @@ static void m_draw(void *p, const struct ghm_draw *d)
 		cairo_paint_with_alpha(cr, 0.35);
 	}
 	free(list);
+}
+
+/* the height the body prefers: every app shown, in rows of as many as the width holds */
+static bool m_preferred(void *p, double body_w, double *body_h)
+{
+	struct inst *in = p;
+	size_t cap = in->host->app_count(in->host->ctx) + 1;
+	struct ghm_app *list = malloc(cap * sizeof *list);
+	if (!list)
+		return false;
+	size_t n = card_apps(in, list, cap);
+	free(list);
+	int cols = columns(body_w), rows = n ? (int)((n + cols - 1) / cols) : 1;
+	*body_h = rows * 94 + (rows - 1) * 4;
+	return true;
 }
 
 static bool inside(struct ghm_rect r, double x, double y)
@@ -287,6 +312,7 @@ static const struct ghm_module mod = {
 	.draw = m_draw,
 	.tap = m_tap,
 	.hold = m_hold,
+	.preferred = m_preferred,
 #if LAUNCH_MODE == LAUNCH_CAT
 	.title = m_title,
 	.initial_settings = m_initial,

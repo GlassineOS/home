@@ -3,7 +3,10 @@
 name = "Continue reading"
 icon = "menu_book"
 description = "The book you read last in KOReader, with its progress."
-sizes = ["wide", "half"]
+min_width = 300
+preferred_width = 520
+min_height = 136
+preferred_height = 156
 # KOReader's history (the Flatpak's and the package's), and the user's books folder (KOReader
 # keeps BOOK.sdr/ beside each book).
 reads = ["~/.var/app/rocks.koreader.KOReader/config/koreader/history.lua", "~/.config/koreader/history.lua", "{books}/"]

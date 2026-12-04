@@ -193,7 +193,7 @@ static void card_props(struct home *h, struct card *c, const struct instance *in
 }
 
 /* Rebuilds cards[] from the layout, keeping each instance's runtime state. */
-static void cards_sync(struct home *h)
+void home_cards_sync(struct home *h)
 {
 	struct card *nc = calloc(h->conf.n ? h->conf.n : 1, sizeof *nc);
 	if (!nc)
@@ -304,13 +304,11 @@ static bool adopt(struct home *h, struct home_conf *d, bool take_fav, bool take_
 			int k = conf_find(&h->conf, d->w[i].uuid);
 			if (k < 0)
 				continue;
-			struct instance t = d->w[i];
-			t.size = h->conf.w[k].size;
-			if (!conf_instance_equal(&h->conf.w[k], &t))
+			if (!conf_instance_equal(&h->conf.w[k], &d->w[i]))
 				memcpy(rerun[nr++], d->w[i].uuid, 37);
 		}
 		conf_take_widgets(&h->conf, d);
-		cards_sync(h);
+		home_cards_sync(h);
 		for (size_t i = 0; i < nr; i++) {
 			int k = conf_find(&h->conf, rerun[i]);
 			if (k < 0)
@@ -346,6 +344,11 @@ static bool merge_disk(struct home *h, struct home_conf *d, bool *kept_mine)
 		w_mine = true;
 	conf_free(&base);
 	h->conf.read_only = false;
+	/* Arrange is open: an outside change of the pages and widgets waits until it closes (FR-031) */
+	if (h->arr && !conf_widgets_equal(&h->arr->saved, d)) {
+		h->pending_outside = true;
+		w_mine = true;
+	}
 	*kept_mine = fav_mine || w_mine;
 	return adopt(h, d, !fav_mine, !w_mine);
 }
@@ -360,6 +363,8 @@ static void save_conf(struct home *h)
 	char err[256];
 	if (h->conf.read_only)
 		return;
+	if (h->arr)
+		return; /* Arrange is open: nothing is written until Done (FR-031) */
 	bool was_pending = h->save_pending;
 	int lk = conf_lock(h->conf_path, was_pending ? 0 : CONF_LOCK_WAIT_MS);
 	if (lk < 0) {
@@ -414,6 +419,11 @@ static void save_conf(struct home *h)
 	watch_conf(h);
 }
 
+void home_save(struct home *h)
+{
+	save_conf(h);
+}
+
 /* home.conf was replaced or written in place by someone else (or by Home: then it reads the same). */
 static void conf_changed(struct home *h)
 {
@@ -430,10 +440,12 @@ static void conf_changed(struct home *h)
 		bool mine;
 		if (merge_disk(h, &d, &mine))
 			h->dirty_bg = true;
-		free(h->disk_text);
-		h->disk_text = disk;
-		h->disk_len = len;
-		disk = NULL;
+		if (!h->pending_outside) { /* else the widgets part isn't taken yet: the file is still "new" */
+			free(h->disk_text);
+			h->disk_text = disk;
+			h->disk_len = len;
+			disk = NULL;
+		}
 		h->reloads++;
 		h->refused_hash = 0;
 		/* a change Home couldn't write (the lock, or a file it couldn't read) goes in now */
@@ -459,9 +471,27 @@ static void conf_changed(struct home *h)
 static void first_layout(struct home *h)
 {
 	if (catalog_find(&h->cat, "builtin/reading"))
-		conf_add(&h->conf, "builtin/reading", SIZE_WIDE, NULL);
-	conf_add(&h->conf, "home/favourites", 2, NULL);
-	conf_add(&h->conf, "home/all-apps", 3, NULL);
+		conf_add(&h->conf, "builtin/reading", NULL);
+	/* Continue reading and Favourite apps on the first page, All apps on the second: the three
+	 * together would not fit a screen turned; the app widgets take what a page has left over */
+	int favs = conf_add(&h->conf, "home/favourites", NULL);
+	int all = conf_add_instance(&h->conf, "home/all-apps", NULL);
+	struct lnode **np = all >= 0 ? realloc(h->conf.pages, (h->conf.npages + 1) * sizeof *np) : NULL;
+	struct lnode *root = np ? ln_new(LN_COL) : NULL, *it = root ? ln_item(h->conf.w[all].uuid, 1, true) : NULL;
+	if (it) {
+		root->c[root->nc++] = it;
+		h->conf.pages = np;
+		h->conf.pages[h->conf.npages++] = root;
+	} else {
+		ln_free(root);
+		if (all >= 0)
+			conf_normalize(&h->conf); /* a page of its own or the end of the last */
+	}
+	for (size_t pg = 0; favs >= 0 && pg < h->conf.npages; pg++) {
+		struct lnode *f = ln_find(h->conf.pages[pg], h->conf.w[favs].uuid);
+		if (f)
+			f->grow = true;
+	}
 	char d[1024], p[1100];
 	shell_conf_dir(d, sizeof d);
 	snprintf(p, sizeof p, "%s/favourites", d);
@@ -619,7 +649,7 @@ static void rescan(struct home *h)
 {
 	catalog_free(&h->cat);
 	catalog_scan(&h->cat, h->builtin_root, h->system_root, getenv("GLASSINE_HOME_USER_WIDGETS"));
-	cards_sync(h);
+	home_cards_sync(h);
 }
 
 bool home_init(struct home *h, struct zygote *z, const struct home_io *io)
@@ -685,7 +715,7 @@ bool home_init(struct home *h, struct zygote *z, const struct home_io *io)
 	}
 	if (fresh || (loaded && !h->conf.has_widgets))
 		first_layout(h);
-	cards_sync(h);
+	home_cards_sync(h);
 	h->iq = imgq_start();
 	watch_static(h);
 	/* until the first configure says how large the window is: the design's portrait screen */
@@ -693,7 +723,10 @@ bool home_init(struct home *h, struct zygote *z, const struct home_io *io)
 	h->H = h->dh = 884;
 	h->S = 1;
 	h->orient = ORIENT_PORTRAIT;
-	h->grid = scene_grid(h->W, h->H);
+	if (h->conf.converted && !h->conf.read_only) { /* a layout of an older version: written once as the current one */
+		save_conf(h);
+		h->conf.converted = false;
+	}
 	return true;
 }
 
@@ -701,6 +734,8 @@ void home_free(struct home *h)
 {
 	/* one last try for a change still waiting for the lock or a failed write (no waiting for
 	 * the lock; if it's held or the write fails again, the change is lost with the process) */
+	if (h->arr)
+		arrange_close(h, false); /* Home exiting drops Arrange (FR-031) */
 	if (h->save_pending)
 		save_conf(h);
 	if (h->run) {
@@ -741,7 +776,6 @@ static void resize(struct home *h, int W, int H, int dw, int dh, double S)
 		load_density(h); /* the millimetres of a design px follow the factor */
 	}
 	h->orient = W > H ? ORIENT_LANDSCAPE : ORIENT_PORTRAIT;
-	h->grid = scene_grid(W, H);
 	if (h->cur)
 		cairo_surface_destroy(h->cur);
 	h->cur = NULL; /* the next paint damages everything */
@@ -963,54 +997,11 @@ static void module_files(struct home *h, struct card *c)
 	rewatch(h);
 }
 
-/* ---- layout helpers ------------------------------------------------------------- */
-
-static int *sizes_of(const struct home *h)
-{
-	int *s = malloc((h->conf.n + 1) * sizeof *s);
-	for (size_t i = 0; s && i < h->conf.n; i++)
-		s[i] = h->conf.w[i].size;
-	return s;
-}
-
-static int page_of(const struct home *h, size_t idx)
-{
-	int *s = sizes_of(h);
-	struct pack_pos *pos = calloc(h->conf.n + 1, sizeof *pos);
-	int p = 0;
-	if (s && pos) {
-		pack(h->grid, s, h->conf.n, pos);
-		p = idx < h->conf.n ? pos[idx].page : 0;
-	}
-	free(s);
-	free(pos);
-	return p;
-}
-
-static int npages(const struct home *h)
-{
-	int *s = sizes_of(h);
-	struct pack_pos *pos = calloc(h->conf.n + 1, sizeof *pos);
-	int n = s && pos ? pack(h->grid, s, h->conf.n, pos) : 0;
-	free(s);
-	free(pos);
-	return n;
-}
+/* ---- pages ---------------------------------------------------------------------- */
 
 static void clamp_page(struct home *h)
 {
-	int n = npages(h);
-	if (h->edit) {
-		/* Arrange: the Add widget card may open a page of its own */
-		int *s = sizes_of(h);
-		struct pack_pos *pos = calloc(h->conf.n + 2, sizeof *pos);
-		if (s && pos) {
-			s[h->conf.n] = SIZE_HALF;
-			n = pack(h->grid, s, h->conf.n + 1, pos);
-		}
-		free(s);
-		free(pos);
-	}
+	int n = h->arr ? (int)h->arr->npages : (int)h->conf.npages;
 	if (n < 1)
 		n = 1;
 	if (h->page >= n)
@@ -1026,7 +1017,7 @@ bool card_has_settings(const struct home *h, const struct card *c)
 	return c->m && c->m->has_edit;
 }
 
-static void open_settings(struct home *h, int ci)
+void home_open_settings(struct home *h, int ci)
 {
 	struct card *c = &h->cards[ci];
 	if (!card_has_settings(h, c))
@@ -1069,40 +1060,29 @@ static void apply_set(struct home *h, int ci, const struct value *set)
 
 /* ---- the gallery ---------------------------------------------------------------- */
 
-static void add_widget(struct home *h, int row)
+void home_gallery_opened(struct home *h)
 {
-	struct value *props = NULL;
-	int size = SIZE_WIDE, idx;
-	const char *ref;
-	if ((size_t)row < h->mods.n) {
-		const struct module *m = &h->mods.e[row];
-		if (!m->ok)
-			return;
-		ref = m->ref;
-		size = m->m.rows ? m->m.rows : 2;
-		props = module_initial_props(h, m);
-	} else {
-		size_t e = (size_t)row - h->mods.n;
-		if (e >= h->cat.n || !h->cat.e[e].ok)
-			return;
-		ref = h->cat.e[e].ref;
-		size = h->cat.e[e].m.sizes[0];
+	for (size_t i = 0; i < h->ncards; i++)
+		if (h->cards[i].st.paused) {
+			state_gallery_opened(&h->cards[i].st);
+			h->cards[i].want_run = true;
+			h->cards[i].trig = TRIGGER_APPEAR;
+		}
+}
+
+void home_close_sheet(struct home *h)
+{
+	if (h->sheet == SHEET_SETTINGS && h->sheet_card >= 0 && (size_t)h->sheet_card < h->ncards) {
+		v_free(h->cards[h->sheet_card].edit_desc);
+		h->cards[h->sheet_card].edit_desc = NULL;
 	}
-	idx = conf_add(&h->conf, ref, size, props);
-	v_free(props);
-	if (idx < 0)
-		return;
-	char uuid[37];
-	memcpy(uuid, h->conf.w[idx].uuid, sizeof uuid);
-	save_conf(h);
-	cards_sync(h);
-	idx = conf_find(&h->conf, uuid);
-	if (idx < 0)
-		return;
 	h->sheet = SHEET_NONE;
-	h->page = page_of(h, (size_t)idx);
-	if (card_has_settings(h, &h->cards[idx]))
-		open_settings(h, idx);
+	h->focus = -1;
+}
+
+void home_outside(struct home *h)
+{
+	conf_changed(h);
 }
 
 /* ---- actions ---------------------------------------------------------------------- */
@@ -1170,27 +1150,6 @@ static const struct value *desc_item(const struct value *d, int i)
 	return d && d->t == V_ARR && i >= 0 && (size_t)i < d->u.a.n ? d->u.a.v[i] : NULL;
 }
 
-static void cycle_size(struct home *h, int ci)
-{
-	struct instance *in = &h->conf.w[ci];
-	struct card *c = &h->cards[ci];
-	if (c->mod) {
-		static const int rows[] = { 1, 2, 3, 5 };
-		int n = h->grid.rows < 5 ? 3 : 4, k = 0; /* 5 rows only where the grid has them */
-		for (int i = 0; i < 4; i++)
-			if (rows[i] == in->size)
-				k = i;
-		in->size = rows[(k + 1) % n];
-	} else if (c->m && c->m->nsizes > 1) {
-		in->size = in->size == c->m->sizes[0] ? c->m->sizes[1] : c->m->sizes[0];
-	} else {
-		return;
-	}
-	c->apage = 0;
-	save_conf(h);
-	h->page = page_of(h, (size_t)ci);
-}
-
 static void activate(struct home *h, const struct hit *t)
 {
 	struct card *c = t->a >= 0 && (size_t)t->a < h->ncards ? &h->cards[t->a] : NULL;
@@ -1199,22 +1158,31 @@ static void activate(struct home *h, const struct hit *t)
 	case A_NONE:
 		break;
 	case A_PAGE_PREV:
-		if (h->page > 0)
-			h->page--;
-		break;
 	case A_PAGE_NEXT:
-		if (h->page + 1 < h->npages)
-			h->page++;
+	case A_PAGE_GOTO: {
+		int to = t->act == A_PAGE_PREV ? h->page - 1 : t->act == A_PAGE_NEXT ? h->page + 1 : t->a;
+		int n = h->arr ? (int)h->arr->npages : (int)h->conf.npages;
+		if (to >= 0 && to < n && to != h->page) {
+			if (h->arr)
+				arrange_select_page(h, to);
+			else
+				h->page = to;
+		}
 		break;
+	}
 	case A_ARRANGE:
-		h->edit = true;
-		h->focus = -1;
+		if (arrange_open(h))
+			h->focus = -1;
 		break;
-	case A_DONE:
-		h->edit = false;
-		h->sheet = SHEET_NONE;
-		h->focus = -1;
-		clamp_page(h);
+	case A_FLEX:
+		/* a select names the item by its place in the laid-out page */
+		if (t->a == UI_FLEX_SELECT && h->arr)
+			h->arr->a.target = t->b >= 0 && t->b < h->arr->grid.n ? (void *)h->arr->grid.p[t->b].n : NULL;
+		if (t->a == UI_FLEX_DROP && h->arr)
+			h->arr->a.target = (void *)h->arr->a.drop_target;
+		arrange_act(h, t->a, t->b);
+		if (!h->arr)
+			h->focus = -1;
 		break;
 	case A_MODULE:
 		if (c)
@@ -1226,71 +1194,9 @@ static void activate(struct home *h, const struct hit *t)
 			do_action(h, c, it ? v_map_get(it, "action") : NULL);
 		}
 		break;
-	case A_CTL_SETTINGS:
-		if (c)
-			open_settings(h, t->a);
-		break;
-	case A_CTL_SIZE:
-		if (c)
-			cycle_size(h, t->a);
-		break;
-	case A_CTL_REMOVE:
-		if (c) {
-			conf_remove(&h->conf, (size_t)t->a);
-			save_conf(h);
-			cards_sync(h);
-			clamp_page(h);
-		}
-		break;
-	case A_ADD_CARD:
-		h->sheet = SHEET_GALLERY;
-		h->sheet_page = 0;
-		h->focus = -1;
-		for (size_t i = 0; i < h->ncards; i++)
-			if (h->cards[i].st.paused) {
-				state_gallery_opened(&h->cards[i].st);
-				h->cards[i].want_run = true;
-				h->cards[i].trig = TRIGGER_APPEAR;
-			}
-		break;
-	case A_SWAP: {
-		size_t *order = malloc(h->conf.n * sizeof *order);
-		if (!order)
-			break;
-		for (size_t i = 0; i < h->conf.n; i++)
-			order[i] = i;
-		order[t->a] = (size_t)t->b;
-		order[t->b] = (size_t)t->a;
-		conf_reorder(&h->conf, order);
-		free(order);
-		save_conf(h);
-		cards_sync(h);
-		break;
-	}
-	case A_PAGE_SWAP: {
-		int *s = sizes_of(h);
-		size_t *order = malloc((h->conf.n + 1) * sizeof *order);
-		if (s && order && pack_swap_pages(h->grid, s, h->conf.n, t->a, t->b, order)) {
-			conf_reorder(&h->conf, order);
-			save_conf(h);
-			cards_sync(h);
-			h->page = t->b;
-		}
-		free(s);
-		free(order);
-		break;
-	}
-	case A_PEEK:
-		h->page = t->a;
-		break;
 	case A_SHEET_CLOSE:
 	case A_SHEET_OUTSIDE:
-		if (h->sheet == SHEET_SETTINGS && h->sheet_card >= 0 && (size_t)h->sheet_card < h->ncards) {
-			v_free(h->cards[h->sheet_card].edit_desc);
-			h->cards[h->sheet_card].edit_desc = NULL;
-		}
-		h->sheet = SHEET_NONE;
-		h->focus = -1;
+		home_close_sheet(h);
 		break;
 	case A_SHEET_PREV:
 		if (h->sheet_page > 0)
@@ -1316,9 +1222,6 @@ static void activate(struct home *h, const struct hit *t)
 		launch(h, "glassine-settings", "new", page);
 		break;
 	}
-	case A_GAL_ADD:
-		add_widget(h, t->a);
-		break;
 	case A_SET_ROW:
 	case A_SET_BUTTON:
 		if (h->sheet_card >= 0 && (size_t)h->sheet_card < h->ncards) {
@@ -1394,6 +1297,23 @@ void home_press(struct home *h, double x, double y)
 	h->press_ms = mono_ms();
 	h->px = x;
 	h->py = y;
+	h->dragging = false;
+	/* the selected widget or its right or lower edge: a drag moves or resizes it (FR-033). A press on a
+	 * control (the tag's, the bar's) is a tap. */
+	if (h->arr && h->sheet == SHEET_NONE && !h->arr->asking) {
+		const struct hit *t = h->press_hit >= 0 ? &h->hits[h->press_hit] : NULL;
+		bool control = t && t->act == A_FLEX && t->a != UI_FLEX_SELECT;
+		bool other = t && t->act != A_FLEX;
+		if (!control && !other)
+			h->dragging = arrange_press(h, x, y) != 0;
+	}
+}
+
+/* The finger or the pointer moves while pressed: a drag by hand shows its marker (the layout holds). */
+void home_motion(struct home *h, double x, double y)
+{
+	if (h->pressing && h->dragging)
+		arrange_motion(h, x, y);
 }
 
 static void hold_fire(struct home *h)
@@ -1417,6 +1337,13 @@ void home_release(struct home *h, double x, double y)
 	if (!h->pressing)
 		return;
 	h->pressing = false;
+	if (h->dragging) {
+		h->dragging = false;
+		int r = arrange_release(h, x, y);
+		h->dirty_now = true;
+		if (r & UI_FLEX_R_APPLIED)
+			return; /* the drag was the action: not a tap */
+	}
 	if (h->held || h->press_hit < 0)
 		return;
 	if (h->hits[h->press_hit].hold && !h->edit && mono_ms() - h->press_ms >= HOLD_MS) {
@@ -1432,6 +1359,12 @@ void home_release(struct home *h, double x, double y)
 void home_cancel(struct home *h)
 {
 	h->pressing = false;
+	if (h->dragging && h->arr) {
+		h->arr->a.drag = 0;
+		h->arr->a.drop_target = NULL;
+		h->dirty_now = true;
+	}
+	h->dragging = false;
 }
 
 static int focusables(const struct home *h, int *idx, int max)
@@ -1463,7 +1396,7 @@ void home_key(struct home *h, enum key k)
 			struct hit t = h->hits[idx[h->focus]];
 			int keep = h->focus;
 			activate(h, &t);
-			if (h->sheet == SHEET_NONE && t.act != A_ARRANGE && t.act != A_DONE)
+			if (h->sheet == SHEET_NONE && t.act != A_ARRANGE && t.act != A_FLEX)
 				h->focus = keep; /* the ring stays where it was */
 		}
 		break;
@@ -1472,7 +1405,7 @@ void home_key(struct home *h, enum key k)
 			struct hit t = { .act = A_SHEET_CLOSE, .a = -1 };
 			activate(h, &t);
 		} else if (h->edit) {
-			struct hit t = { .act = A_DONE, .a = -1 };
+			struct hit t = { .act = A_FLEX, .a = HO_CANCEL };
 			activate(h, &t);
 		} else {
 			hide(h);

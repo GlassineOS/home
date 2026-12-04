@@ -2,6 +2,9 @@
 name = "Tonight's sky"
 icon = "nights_stay"
 description = "The moon and the planets tonight."
-sizes = ["half"]
+min_width = 240
+min_height = 100
+preferred_width = 360
+preferred_height = 116
 reads = ["~/.cache/sky/"]
 refresh = { every = "1h" }

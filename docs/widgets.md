@@ -29,7 +29,12 @@ widget; it runs no code for that.
 name = "Continue reading"                  # one line, at most 64 bytes
 icon = "menu_book"                         # an icon name: [a-z0-9_-]
 description = "The book you read last."    # optional, at most 200 bytes
-sizes = ["wide", "half"]                   # "half" and/or "wide"; the first is the default
+min_width = 300                            # design px; optional (below)
+min_height = 136
+preferred_width = 520
+preferred_height = 156
+weight = 1                                 # 1 to 9, optional: its share when it has company
+grow = false                               # optional: takes leftover space
 reads = ["~/.config/koreader/history.lua", "{books}/"]
 refresh = { on_change = true }             # and/or every = "1h"
 format = 1                                 # optional; a newer number needs a newer Home
@@ -75,6 +80,24 @@ path), missing, itself a link, or really inside `/proc`, `/sys`, `/dev` or `/run
 fail: `ctx.read` and `ctx.load_lua` raise an error for an unset place and return `nil, reason` for a
 missing folder. Home never falls back to a wider folder. A widget may also name paths as
 `{books}/...` in `ctx.read` and `ctx.load_lua`.
+
+### Size
+
+Pages are rows and columns of widgets sharing the space (spec 001 FR-001, `glassine-ui`'s fluid
+layout). A widget says how small it can be and how big it likes to be, in design px:
+
+| key | meaning | default |
+|---|---|---|
+| `min_width`, `min_height` | the least it can be drawn at: Home never gives it less, and tells the person when a page can't give it | 300 × 112 |
+| `preferred_width`, `preferred_height` | what it would like when there is room | 520 × 136 |
+| `weight` | 1 to 9: how much of the spare space it takes against its neighbours | 1 |
+| `grow` | takes space left over once everyone has their preferred size | false |
+
+A key not given takes the default; a preferred size under the minimum is an error, and so is a number
+outside 40 to 2000. `sizes = ["half"]` and `"wide"` of widget format 1 are still read and give the
+shape's defaults (`half`: minimum width 190, preferred width 300; `wide`: the table's) when no size key is given; a new
+widget should declare sizes instead. A widget draws for any size from its minimum up: the same
+description is laid out in whatever box the page gives it.
 
 ## The script
 

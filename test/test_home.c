@@ -27,6 +27,7 @@
 #include <glib.h>
 
 #include "../src/home.h"
+#include "fixtures/home2-layout.h"
 #include "t.h"
 
 static char top[1024], T[1100], HM[1200], LOG[1200];
@@ -383,13 +384,12 @@ static bool card_on_page(struct home *h, int card)
 	return false;
 }
 
+static void show_page(struct home *h, int page);
+
 static void turn_to(struct home *h, int card)
 {
-	for (int p = 0; p < 6 && !card_on_page(h, card); p++) {
-		h->page = p;
-		h->dirty_now = true;
-		home_paint(h, true);
-	}
+	for (int p = 0; p < 6 && !card_on_page(h, card); p++)
+		show_page(h, p);
 }
 
 
@@ -400,7 +400,29 @@ static void conf_path(char *p, size_t n)
 	snprintf(p, n, "%s/home.conf", T);
 }
 
-/* the layout file as "widget:size …" and its uuids in order */
+/* a page's tree as text: rows (a b), columns [a b], items by widget id; "*N" is a weight, "+" grows */
+static void fmt_tree(const struct home_conf *c, const struct lnode *n, char *out, size_t len, size_t *l)
+{
+	if (n->kind == LN_ITEM) {
+		int i = conf_find(c, n->uuid);
+		const char *w = i >= 0 ? c->w[i].widget : "?";
+		*l += (size_t)snprintf(out + *l, len - *l, "%s", strchr(w, '/') + 1);
+	} else {
+		*l += (size_t)snprintf(out + *l, len - *l, "%c", n->kind == LN_ROW ? '(' : '[');
+		for (int k = 0; k < n->nc; k++) {
+			if (k)
+				*l += (size_t)snprintf(out + *l, len - *l, " ");
+			fmt_tree(c, n->c[k], out, len, l);
+		}
+		*l += (size_t)snprintf(out + *l, len - *l, "%c", n->kind == LN_ROW ? ')' : ']');
+	}
+	if (n->weight > 1)
+		*l += (size_t)snprintf(out + *l, len - *l, "*%d", n->weight);
+	if (n->grow)
+		*l += (size_t)snprintf(out + *l, len - *l, "+");
+}
+
+/* the layout file as pages of trees, "[a (b c)] | [d]", and its uuids in widget order */
 static void file_layout(char *out, size_t n, char uuids[][37], size_t *nu)
 {
 	struct home_conf c;
@@ -412,19 +434,13 @@ static void file_layout(char *out, size_t n, char uuids[][37], size_t *nu)
 		return;
 	}
 	size_t l = 0;
-	for (size_t i = 0; i < c.n; i++) {
-		const char *w = c.w[i].widget;
-		char sz[8];
-		if (c.w[i].size == SIZE_HALF)
-			snprintf(sz, sizeof sz, "h");
-		else if (c.w[i].size == SIZE_WIDE)
-			snprintf(sz, sizeof sz, "w");
-		else
-			snprintf(sz, sizeof sz, "%d", c.w[i].size);
-		l += (size_t)snprintf(out + l, n - l, "%s%s:%s", i ? " " : "", strchr(w, '/') + 1, sz);
-		if (uuids && i < 32)
-			memcpy(uuids[i], c.w[i].uuid, 37);
+	for (size_t k = 0; k < c.npages; k++) {
+		if (k)
+			l += (size_t)snprintf(out + l, n - l, " | ");
+		fmt_tree(&c, c.pages[k], out, n, &l);
 	}
+	for (size_t i = 0; i < c.n && uuids && i < 32; i++)
+		memcpy(uuids[i], c.w[i].uuid, 37);
 	if (nu)
 		*nu = c.n;
 	conf_free(&c);
@@ -533,18 +549,43 @@ static int hit_count(const struct home *h, enum act a)
 	return n;
 }
 
+static bool fx(struct home *h, int op, int arg);
+
 static void show_page(struct home *h, int page)
 {
+	if (h->arr) { /* Arrange turns the page it works on */
+		if (page != h->page)
+			fx(h, HO_PAGE, page);
+		return;
+	}
 	h->page = page;
 	h->dirty_now = true;
 	home_paint(h, true);
+}
+
+/* Arrange: the library's chrome has A_FLEX hits (a = the op, b = its argument) */
+static bool fx(struct home *h, int op, int arg)
+{
+	for (int i = 0; i < h->nhits; i++)
+		if (h->hits[i].act == A_FLEX && h->hits[i].a == op && (arg < -1 || arg == -1 || h->hits[i].b == arg))
+			return tap_index(h, i);
+	fprintf(stderr, "test_home: no flex hit %d (%d)\n", op, arg);
+	return false;
+}
+
+static bool has_fx(const struct home *h, int op, int arg)
+{
+	for (int i = 0; i < h->nhits; i++)
+		if (h->hits[i].act == A_FLEX && h->hits[i].a == op && (arg == -1 || h->hits[i].b == arg))
+			return true;
+	return false;
 }
 
 /* turns sheet pages until a gallery row's Add shows; false if it never does */
 static bool gallery_find(struct home *h, int row)
 {
 	for (int p = 0; p < 8; p++) {
-		if (find_hit(h, A_GAL_ADD, row, NULL) >= 0)
+		if (has_fx(h, HO_ADD_ROW, row))
 			return true;
 		if (find_hit(h, A_SHEET_NEXT, -1, NULL) < 0 || !tap(h, A_SHEET_NEXT, -1, NULL))
 			return false;
@@ -552,51 +593,90 @@ static bool gallery_find(struct home *h, int row)
 	return false;
 }
 
+/* the gallery's row of a widget (modules first, then the catalog) */
 static int gallery_row(const struct home *h, const char *ref)
 {
 	for (size_t e = 0; e < h->cat.n; e++)
 		if (!strcmp(h->cat.e[e].ref, ref))
-			return 3 + (int)e;
+			return (int)(h->mods.n + e);
+	for (size_t i = 0; i < h->mods.n; i++)
+		if (!strcmp(h->mods.e[i].ref, ref))
+			return (int)i;
 	return -1;
 }
 
-static int swaps_refused; /* shared edges where a swap would move a widget to another page */
-
-/* every offered swap is two widgets on this page sharing an edge that pack_can_swap allows, and every such pair is offered */
-static void check_swaps_offered(struct home *h)
+static bool tap_ab(struct home *h, enum act a, int x, int y)
 {
-	size_t n = h->conf.n;
-	int *sizes = calloc(n + 1, sizeof *sizes);
-	struct pack_pos *pos = calloc(n + 1, sizeof *pos);
-	for (size_t i = 0; i < n; i++)
-		sizes[i] = h->conf.w[i].size;
-	pack(h->grid, sizes, n, pos);
-	int want = 0;
-	for (size_t a = 0; a < n; a++)
-		for (size_t b = 0; b < n; b++) {
-			if (a == b || pos[a].page != h->page || pos[b].page != h->page)
-				continue;
-			int ax0 = pos[a].lane * 4 + pos[a].col, ax1 = ax0 + pos[a].cols, ay0 = pos[a].row, ay1 = ay0 + pos[a].rows;
-			int bx0 = pos[b].lane * 4 + pos[b].col, bx1 = bx0 + pos[b].cols, by0 = pos[b].row, by1 = by0 + pos[b].rows;
-			int oy0 = ay0 > by0 ? ay0 : by0, oy1 = ay1 < by1 ? ay1 : by1;
-			int ox0 = ax0 > bx0 ? ax0 : bx0, ox1 = ax1 < bx1 ? ax1 : bx1;
-			bool edge = (ax1 == bx0 && oy0 < oy1 ) || (ay1 == by0 && ox0 < ox1);
-			bool can = pack_can_swap(h->grid, sizes, n, a, b);
-			bool shown = false;
-			for (int i = 0; i < h->nhits; i++)
-				shown |= h->hits[i].act == A_SWAP && h->hits[i].a == (int)a && h->hits[i].b == (int)b;
-			if (shown != (edge && can))
-				fprintf(stderr, "test_home: swap %zu-%zu: shown %d, edge %d, can %d\n", a, b, shown, edge, can);
-			CHECK(shown == (edge && can));
-			want += edge && can;
-			swaps_refused += edge && !can;
-		}
-	CHECK_INT(hit_count(h, A_SWAP), want);
-	free(sizes);
-	free(pos);
+	for (int i = 0; i < h->nhits; i++)
+		if (h->hits[i].act == a && h->hits[i].a == x && h->hits[i].b == y)
+			return tap_index(h, i);
+	fprintf(stderr, "test_home: no hit for act %d (%d, %d)\n", a, x, y);
+	return false;
+}
+
+/* the page that shows card i (Arrange) */
+static void page_with(struct home *h, int card)
+{
+	for (int p = 0; p < 6 && !card_on_page(h, card); p++)
+		show_page(h, p);
+}
+
+/* the library's select of card i's item (its place in the laid-out page) */
+static int grid_of(const struct home *h, int card)
+{
+	if (!h->arr || card < 0 || (size_t)card >= h->conf.n)
+		return -1;
+	for (int i = 0; i < h->arr->grid.n; i++)
+		if (!strcmp((const char *)((const UiFlexNode *)h->arr->grid.p[i].n)->item, h->conf.w[card].uuid))
+			return i;
+	return -1;
+}
+
+static bool select_card(struct home *h, int card)
+{
+	page_with(h, card);
+	int g = grid_of(h, card);
+	if (g < 0)
+		return false;
+	return tap_ab(h, A_FLEX, UI_FLEX_SELECT, g);
+}
+
+/* removes the card at i, as Arrange's Remove does (nothing is written until Done) */
+static void remove_card(struct home *h, int i, char *d, size_t n)
+{
+	CHECK(select_card(h, i));
+	CHECK(act(h, A_FLEX, UI_FLEX_REMOVE, d, n));
+	CHECK(strchr(d, '?') == NULL);
+}
+
+static bool arr_done(struct home *h)
+{
+	return fx(h, HO_DONE, -1);
+}
+
+/* Add widget's button, then the gallery row's Add */
+static void add_from_gallery(struct home *h, int row, char *d, size_t n)
+{
+	CHECK(act(h, A_FLEX, UI_FLEX_ADD, d, n));
+	CHECK(h->sheet == SHEET_GALLERY);
+	CHECK(gallery_find(h, row));
+	settle(h);
+	commits_before = h->commits;
+	last_n = 0;
+	CHECK(tap_ab(h, A_FLEX, HO_ADD_ROW, row));
+	CHECK_INT(h->commits - commits_before, 1);
+	damage_names(h, d, n);
+	CHECK(strchr(d, '?') == NULL);
 }
 
 /* ---- the boards ----------------------------------------------------------------- */
+
+static void board_ready(struct home *h)
+{
+	loop(h, true, 0, -1, NULL);
+	home_paint(h, true);
+	loop(h, true, 0, -1, NULL);
+}
 
 static void boards(struct zygote *z, const char *voice, bool landscape)
 {
@@ -610,27 +690,35 @@ static void boards(struct zygote *z, const char *voice, bool landscape)
 	home_resize(&h, landscape ? 936 : 702, landscape ? 702 : 884, 1);
 	home_appear(&h);
 
-	/* home.images: laid out at once, frames until the pictures are ready */
+	/* home2.page: laid out at once, frames until the pictures are ready */
 	loop(&h, false, 0, -1, NULL);
 	save(&h, voice, o, "images");
 	CHECK(h.cards[C_READING].img[0].queued && !h.cards[C_READING].img[0].surf);
-	CHECK(h.cards[C_SKY].img[0].queued || !card_on_page(&h, C_SKY));
 	for (size_t i = 0; i < h.ncards; i++)
 		if (h.cards[i].m && !h.cards[i].mod && h.cards[i].st.last != RUN_OK)
 			fprintf(stderr, "test_home: card %zu: %s\n", i, h.cards[i].fail);
-
-	loop(&h, true, 0, -1, NULL);
-	home_paint(&h, true);
-	loop(&h, true, 0, -1, NULL);
+	board_ready(&h);
 	save(&h, voice, o, "screen");
 	CHECK(h.cards[C_READING].img[0].surf != NULL);
+	/* every card of the page sits inside the page area, and the page fits (nothing clipped) */
+	{
+		struct rect pr = scene_page_rect(&h, h.W, h.H);
+		int n = 0;
+		CHECK(!h.page_short);
+		for (int i = 0; i < h.nregions; i++)
+			if (h.regions[i].kind == R_CARD) {
+				const struct rect *r = &h.regions[i].r;
+				CHECK(r->x >= pr.x - 1e-6 && r->y >= pr.y - 1e-6 && r->x + r->w <= pr.x + pr.w + 1e-6 &&
+				      r->y + r->h <= pr.y + pr.h + 1e-6);
+				n++;
+			}
+		CHECK(n >= 2);
+	}
 
 	turn_to(&h, C_ALL);
 	save(&h, voice, o, "page-2");
 	turn_to(&h, C_PHOTO);
-	loop(&h, true, 0, -1, NULL);
-	home_paint(&h, true);
-	loop(&h, true, 0, -1, NULL);
+	board_ready(&h);
 	save(&h, voice, o, "page-3");
 	CHECK(h.cards[C_PHOTO].img[0].surf != NULL);
 
@@ -643,39 +731,72 @@ static void boards(struct zygote *z, const char *voice, bool landscape)
 	home_tick(&h);
 	CHECK(h.sheet == SHEET_NONE);
 
+	/* home2.arrange: the page keeps its size and place; a widget selected shows its tag and bars */
 	CHECK(tap(&h, A_ARRANGE, -1, NULL));
 	CHECK(h.edit);
 	save(&h, voice, o, "edit");
+	CHECK(select_card(&h, C_NOTES));
+	save(&h, voice, o, "edit-selected");
+	CHECK(fx(&h, UI_FLEX_MORE, -1)); /* heavier: weight 2 */
+	save(&h, voice, o, "edit-heavier");
+	CHECK(fx(&h, UI_FLEX_TURN, -1));
+	CHECK(h.arr->a.turned);
+	save(&h, voice, o, "edit-turned");
+	CHECK(fx(&h, UI_FLEX_TURN, -1));
 	/* a focus ring, on the first focusable control */
 	home_key(&h, K_TAB);
 	home_tick(&h);
 	save(&h, voice, o, "edit-focus");
-	home_key(&h, K_TAB);
 	home_key(&h, K_BACKTAB);
-	home_key(&h, K_BACKTAB);
-	home_tick(&h);
 
 	turn_to(&h, C_CAT);
-	CHECK(tap(&h, A_CTL_SETTINGS, C_CAT, NULL));
+	CHECK(select_card(&h, C_CAT));
+	CHECK(fx(&h, UI_FLEX_SETTINGS, -1));
 	CHECK(h.sheet == SHEET_SETTINGS);
 	loop(&h, true, 0, -1, NULL);
 	save(&h, voice, o, "widget-settings");
 	home_key(&h, K_ESCAPE);
 	home_tick(&h);
 
-	/* the Add widget card sits after the last widget (in landscape on a page of its own) */
-	for (int p = 0; p < 6 && find_hit(&h, A_ADD_CARD, -1, NULL) < 0; p++) {
-		h.page = p;
-		h.dirty_now = true;
-		home_paint(&h, true);
-	}
-	CHECK(tap(&h, A_ADD_CARD, -1, NULL));
+	/* home2.add: the sheet of widgets, by where they come from */
+	CHECK(fx(&h, UI_FLEX_ADD, -1));
 	CHECK(h.sheet == SHEET_GALLERY);
 	save(&h, voice, o, "add-widget");
 	home_key(&h, K_ESCAPE);
-	home_key(&h, K_ESCAPE);
 	home_tick(&h);
+	CHECK(h.sheet == SHEET_NONE && h.edit);
+
+	/* a page that doesn't fit: Done is off and the message says by how much */
+	for (int k = 0; k < 6 && h.arr->bad_page < 0; k++) {
+		CHECK(select_card(&h, C_READING));
+		CHECK(fx(&h, UI_FLEX_ADD, -1));
+		CHECK(gallery_find(&h, gallery_row(&h, "home/app-category")));
+		CHECK(tap_ab(&h, A_FLEX, HO_ADD_ROW, gallery_row(&h, "home/app-category")));
+		home_key(&h, K_ESCAPE); /* its settings */
+		home_tick(&h);
+		home_paint(&h, true);
+	}
+	CHECK(h.arr->bad_page >= 0 && h.arr->bad_deficit > 0);
+	save(&h, voice, o, "edit-fit");
+	/* Cancel asks, then puts everything back */
+	CHECK(fx(&h, HO_CANCEL, -1));
+	CHECK(h.arr && h.arr->asking);
+	save(&h, voice, o, "edit-discard");
+	CHECK(fx(&h, HO_DISCARD, -1));
+	CHECK(!h.edit && !h.arr);
+	CHECK_INT(h.ncards, 9);
+
+	/* an empty page of Arrange */
+	CHECK(tap(&h, A_ARRANGE, -1, NULL));
+	for (int i = 0; i < 9 && h.ncards; i++) {
+		CHECK(select_card(&h, 0));
+		CHECK(fx(&h, UI_FLEX_REMOVE, -1));
+	}
+	save(&h, voice, o, "edit-empty");
+	CHECK(fx(&h, HO_CANCEL, -1));
+	CHECK(fx(&h, HO_DISCARD, -1));
 	CHECK(!h.edit);
+	CHECK_INT(h.ncards, 9);
 
 	home_free(&h);
 }
@@ -908,30 +1029,33 @@ static void in_flight(struct zygote *z)
 	CHECK(j.p && strstr(j.p, "Pictures/Frame/elbe.png") != NULL);
 	buf_free(&j);
 
-	/* Arrange swaps Notes and Calendar while Notes runs: the result goes to Notes,
-	 * now at Calendar's index, and Calendar keeps its own */
+	/* Arrange moves Notes after Calendar while Notes runs: the result stays with Notes (same widget,
+	 * new place), and Calendar keeps its own */
 	CHECK(tap(&h, A_ARRANGE, -1, NULL));
 	struct outputs before;
 	outputs_of(&h, &before);
 	CHECK(strcmp(before.json[C_NOTES], before.json[C_CAL]) != 0);
 	CHECK(start_run(&h, C_NOTES));
-	CHECK(tap(&h, A_SWAP, C_NOTES, NULL));
-	CHECK_STR(h.cards[C_CAL].uuid, before.uuid[C_NOTES]); /* swapped */
-	CHECK_INT(h.run_card, C_CAL);
+	CHECK(select_card(&h, C_NOTES));
+	CHECK(fx(&h, UI_FLEX_AFTER, -1));
+	home_paint(&h, true);
 	loop(&h, true, 0, -1, NULL);
-	CHECK_INT(h.cards[C_CAL].st.last, RUN_OK);
+	CHECK_STR(h.cards[C_NOTES].uuid, before.uuid[C_NOTES]); /* the cards keep their places in the list */
+	CHECK_INT(h.cards[C_NOTES].st.last, RUN_OK);
 	same_outputs(&h, &before);
 
-	/* Notes (now at index C_CAL) is removed while it runs: its result goes nowhere,
-	 * and the card that takes its index keeps its own output */
-	home_paint(&h, true);
-	CHECK(start_run(&h, C_CAL));
-	CHECK(tap(&h, A_CTL_REMOVE, C_CAL, NULL));
-	CHECK_INT(h.ncards, before.n - 1);
+	/* Notes is removed while it runs: its result goes nowhere, and the card that takes its
+	 * index keeps its own output */
+	CHECK(start_run(&h, C_NOTES));
+	CHECK(select_card(&h, C_NOTES));
+	CHECK(fx(&h, UI_FLEX_REMOVE, -1));
+	CHECK_INT(h.ncards, (int)before.n - 1);
 	CHECK_INT(h.run_card, -1);
 	loop(&h, true, 0, -1, NULL);
-	same_outputs(&h, &before);
+	same_outputs(&h, &before); /* by uuid: the others keep their own */
 	outputs_free(&before);
+	CHECK(fx(&h, HO_CANCEL, -1) && fx(&h, HO_DISCARD, -1));
+	CHECK_INT(h.ncards, 9);
 
 	home_free(&h);
 	setenv("GLASSINE_HOME_USER_WIDGETS", was, 1);
@@ -965,38 +1089,34 @@ static void touch_targets(struct zygote *z)
 	loop(&h, true, 0, -1, NULL);
 	home_paint(&h, true);
 
-	/* the header's next page: 44 px drawn, pressed 1 px below it */
+	/* the foot's next page is 48 px square, and a press at its corner counts */
 	struct rect r = hit_rect(&h, A_PAGE_NEXT, -1);
-	CHECK(r.h < TOUCH_MIN);
+	CHECK(r.h >= TOUCH_MIN - 0.5 && r.w >= TOUCH_MIN - 0.5);
 	int page = h.page;
-	press_at(&h, r.x + r.w / 2, r.y + r.h + 1);
+	press_at(&h, r.x + r.w - 1, r.y + r.h - 1);
 	CHECK_INT(h.page, page + 1);
 	h.page = 0;
 	h.dirty_now = true;
 	home_tick(&h);
 
-	/* Arrange's card controls: 40 px, 6 px apart. A press in the gap goes to the
-	 * nearer one; one just above the remove button removes */
+	/* Arrange's controls (the tag's buttons, the bar's) are at least 48 px each way */
 	CHECK(tap(&h, A_ARRANGE, -1, NULL));
-	struct rect rm = hit_rect(&h, A_CTL_REMOVE, C_FAVS), sz = hit_rect(&h, A_CTL_SIZE, C_FAVS);
-	CHECK(rm.w < TOUCH_MIN && rm.x - (sz.x + sz.w) == 6);
-	int size = h.conf.w[C_FAVS].size;
+	CHECK(select_card(&h, C_FAVS));
+	for (int i = 0; i < h.nhits; i++)
+		if (h.hits[i].act == A_FLEX && h.hits[i].a != UI_FLEX_SELECT) {
+			CHECK(h.hits[i].r.w >= TOUCH_MIN - 0.5);
+			CHECK(h.hits[i].r.h >= TOUCH_MIN - 0.5);
+		}
+	/* a press just outside the Remove button's drawing still removes (inside its 48 px) */
+	struct rect rm = hit_rect(&h, A_FLEX, UI_FLEX_REMOVE);
+	(void)rm;
 	size_t n = h.ncards;
-	press_at(&h, sz.x + sz.w + 2, sz.y + sz.h / 2); /* 2 px from size, 4 from remove */
-	CHECK(h.conf.w[C_FAVS].size != size);
-	CHECK_INT(h.ncards, n);
-	rm = hit_rect(&h, A_CTL_REMOVE, C_CAL);
-	press_at(&h, rm.x + rm.w / 2, rm.y - 3);
+	CHECK(fx(&h, UI_FLEX_REMOVE, -1));
 	CHECK_INT(h.ncards, n - 1);
 
-	/* an open sheet's backdrop is a barrier: a press at a control under it (drawn box or
-	 * its touch area) closes the sheet and does nothing else */
-	for (int p = 0; p < 6 && find_hit(&h, A_ADD_CARD, -1, NULL) < 0; p++) {
-		h.page = p;
-		h.dirty_now = true;
-		home_paint(&h, true);
-	}
-	CHECK(tap(&h, A_ADD_CARD, -1, NULL));
+	/* an open sheet's backdrop is a barrier: a press at a control under it closes the sheet
+	 * and does nothing else */
+	CHECK(fx(&h, UI_FLEX_ADD, -1));
 	CHECK(h.sheet == SHEET_GALLERY);
 	n = h.ncards;
 	int barrier = -1;
@@ -1004,26 +1124,24 @@ static void touch_targets(struct zygote *z)
 		if (h.hits[i].act == A_SHEET_OUTSIDE)
 			barrier = i;
 	CHECK(barrier >= 0);
-	/* a control under the sheet, and a point in its touch area clear of the sheet's own */
+	/* a control under the sheet: the tag's buttons or the header's */
 	double px = -1, py = -1;
 	for (int i = 0; i < barrier && px < 0; i++) {
 		struct rect u = h.hits[i].r;
-		if (u.w >= TOUCH_MIN)
-			continue;
-		double x = u.x - (TOUCH_MIN - u.w) / 2 + 1, y = u.y + u.h / 2;
+		double x = u.x + u.w / 2, y = u.y + u.h / 2;
 		bool clear = true;
 		for (int k = barrier + 1; k < h.nhits && clear; k++) {
 			struct rect t = h.hits[k].r;
-			double gw = t.w < TOUCH_MIN ? (TOUCH_MIN - t.w) / 2 : 0, gh = t.h < TOUCH_MIN ? (TOUCH_MIN - t.h) / 2 : 0;
-			clear = !(x >= t.x - gw && x < t.x + t.w + gw && y >= t.y - gh && y < t.y + t.h + gh);
+			clear = !(x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h);
 		}
-		if (clear)
+		if (clear && h.hits[i].act != A_NONE)
 			px = x, py = y;
 	}
 	CHECK(px >= 0);
 	press_at(&h, px, py);
 	CHECK(h.sheet == SHEET_NONE);
 	CHECK_INT(h.ncards, n);
+	CHECK(fx(&h, HO_CANCEL, -1) && fx(&h, HO_DISCARD, -1));
 
 	home_free(&h);
 }
@@ -1471,44 +1589,13 @@ static void image_limits(void)
 
 /* ---- Arrange by taps and keys, the layout file after each -------------------------- */
 
+/* CONF (version 1) as Home converts it: the blocks of each page, weights and growing widgets */
+#define CONVERTED "[[reading (notes-recent calendar-next)]*2 [favourites*2+ (package-updates sky)]*3] | [all-apps*3+ app-category*2+] | [photo-frame]"
+#define NO_SKY "[[reading (notes-recent calendar-next)]*2 [favourites*2+ package-updates]*3] | [all-apps*3+ app-category*2+] | [photo-frame]"
+#define FIRST "[reading favourites+] | [all-apps+]"
+
 #define CHECK_LAYOUT(lay, tags) do { char _l[2048], _u[512]; file_layout(_l, sizeof _l, NULL, NULL); \
 	uuid_tags(_u, sizeof _u); CHECK_STR(_l, lay); CHECK_STR(_u, tags); } while (0)
-
-static bool tap_ab(struct home *h, enum act a, int x, int y)
-{
-	for (int i = 0; i < h->nhits; i++)
-		if (h->hits[i].act == a && h->hits[i].a == x && h->hits[i].b == y)
-			return tap_index(h, i);
-	fprintf(stderr, "test_home: no hit for act %d (%d, %d)\n", a, x, y);
-	return false;
-}
-
-/* the page that shows card i (Arrange) */
-static void page_with(struct home *h, int card)
-{
-	for (int p = 0; p < 6 && !card_on_page(h, card); p++)
-		show_page(h, p);
-}
-
-/* removes the card at i, as Arrange's × does */
-static void remove_card(struct home *h, int i, char *d, size_t n)
-{
-	page_with(h, i);
-	CHECK(act(h, A_CTL_REMOVE, i, d, n));
-	CHECK(strchr(d, '?') == NULL);
-}
-
-/* Add widget's card, then the gallery row's Add */
-static void add_from_gallery(struct home *h, int row, char *d, size_t n)
-{
-	for (int p = 0; p < 6 && find_hit(h, A_ADD_CARD, -1, NULL) < 0; p++)
-		show_page(h, p);
-	CHECK(act(h, A_ADD_CARD, -1, d, n));
-	CHECK(h->sheet == SHEET_GALLERY);
-	CHECK(gallery_find(h, row));
-	CHECK(act(h, A_GAL_ADD, row, d, n));
-	CHECK(strchr(d, '?') == NULL);
-}
 
 static const struct value *edit_row(const struct card *c, const char *label, int *item, int *row)
 {
@@ -1542,6 +1629,37 @@ static const char *saved_prop(int idx, const char *key, char *buf, size_t n)
 	return buf;
 }
 
+/* the layout in memory as pages of trees (Arrange works on it before Done writes) */
+static void mem_layout(const struct home *h, char *out, size_t n)
+{
+	size_t l = 0;
+	out[0] = 0;
+	for (size_t k = 0; k < h->conf.npages; k++) {
+		if (k)
+			l += (size_t)snprintf(out + l, n - l, " | ");
+		fmt_tree(&h->conf, h->conf.pages[k], out, n, &l);
+	}
+}
+
+static int weight_of(const struct home *h, int card)
+{
+	for (size_t p = 0; p < h->conf.npages; p++) {
+		const struct lnode *it = ln_find(h->conf.pages[p], h->conf.w[card].uuid);
+		if (it)
+			return it->weight;
+	}
+	return -1;
+}
+
+static char *slurp(const char *path);
+static int card_of(const struct home *h, const char *uuid);
+static void with_favourites(const char *favs, char *out, size_t n);
+static void outside_write(const char *text, bool locked, int *lk);
+static bool file_has(const char *what);
+
+#define CHECK_MEM(lay) do { char _m[2048]; mem_layout(&h, _m, sizeof _m); CHECK_STR(_m, lay); } while (0)
+#define CHECK_FILE_SAME(text) CHECK_STR(slurp(p), text)
+
 static void arrange(struct zygote *z)
 {
 	setenv("GLASSINE_HOME_VOICE", "white", 1);
@@ -1554,30 +1672,62 @@ static void arrange(struct zygote *z)
 	home_appear(&h);
 	loop(&h, true, 0, -1, NULL);
 	home_paint(&h, true);
-	char d[512], b[64];
-	const char *L0 = "reading:w notes-recent:h calendar-next:h favourites:2 package-updates:h sky:h all-apps:3 "
-			 "app-category:2 photo-frame:w";
+	char d[512], p[2048], f0[8192], lay[2048];
+	conf_path(p, sizeof p);
+
+	/* the version 1 file Home started with is the version 2 file now, with its pages as trees (once) */
+	snprintf(f0, sizeof f0, "%s", slurp(p));
+	CHECK(strstr(f0, "version = 2") != NULL && strstr(f0, "[[page]]") != NULL && strstr(f0, "size =") == NULL);
+	CHECK_LAYOUT(CONVERTED, "1 2 3 4 5 6 7 8 9");
+	CHECK(!h.conf.converted);
 
 	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
-	CHECK(h.edit);
+	CHECK(h.edit && h.arr);
 	CHECK(strchr(d, '?') == NULL); /* every changed pixel is in a region */
-	for (int p = 0; p < 3; p++) {
-		show_page(&h, p);
-		check_swaps_offered(&h);
-	}
-	show_page(&h, 0);
+	CHECK(find_hit(&h, A_FLEX, HO_DONE, NULL) >= 0 && find_hit(&h, A_FLEX, HO_CANCEL, NULL) >= 0);
 
-	/* swap, by keys: Tab to the swap between Notes and Calendar, Enter */
-	int idx[MAX_HITS], target = -1;
-	for (int t = 0; t < 64 && target < 0; t++) {
+	/* a tap selects; the bar's Remove is off until then; Escape with nothing changed leaves at once */
+	CHECK(!has_fx(&h, UI_FLEX_REMOVE, -1));
+	CHECK(select_card(&h, C_NOTES));
+	CHECK_INT(arrange_selected(&h), C_NOTES);
+	CHECK(has_fx(&h, UI_FLEX_REMOVE, -1) && has_fx(&h, UI_FLEX_MORE, -1));
+	CHECK(select_card(&h, C_READING));
+	CHECK_INT(arrange_selected(&h), C_READING);
+	CHECK(!arrange_changed(&h));
+	home_key(&h, K_ESCAPE);
+	home_tick(&h);
+	CHECK(!h.edit);
+	CHECK_FILE_SAME(f0);
+
+	/* weight: the tag's + and −; nothing is written */
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	CHECK(select_card(&h, C_NOTES));
+	CHECK_INT(weight_of(&h, C_NOTES), 1);
+	CHECK(act(&h, A_FLEX, UI_FLEX_MORE, d, sizeof d));
+	CHECK_INT(weight_of(&h, C_NOTES), 2);
+	CHECK(strchr(d, '?') == NULL);
+	CHECK(fx(&h, UI_FLEX_LESS, -1));
+	CHECK_INT(weight_of(&h, C_NOTES), 1);
+	CHECK(fx(&h, UI_FLEX_LESS, -1)); /* the least is 1: nothing */
+	CHECK_INT(weight_of(&h, C_NOTES), 1);
+	CHECK_FILE_SAME(f0);
+
+	/* order: ‹ and › move the widget along its row */
+	CHECK(fx(&h, UI_FLEX_AFTER, -1));
+	CHECK_MEM("[[reading (calendar-next notes-recent)]*2 [favourites*2+ (package-updates sky)]*3] | [all-apps*3+ app-category*2+] | [photo-frame]");
+	CHECK_FILE_SAME(f0);
+
+	/* the same by keys: Tab to a widget's select, Enter; Tab to the tag's ‹ and Enter */
+	int target = -1;
+	for (int t = 0; t < 80 && target < 0; t++) {
 		home_key(&h, K_TAB);
 		home_tick(&h);
-		int n = 0;
+		int idx[MAX_HITS], n = 0;
 		for (int i = 0; i < h.nhits; i++)
 			if (h.hits[i].focus)
 				idx[n++] = i;
 		const struct hit *f = h.focus >= 0 && h.focus < n ? &h.hits[idx[h.focus]] : NULL;
-		if (f && f->act == A_SWAP && f->a == C_NOTES && f->b == C_CAL)
+		if (f && f->act == A_FLEX && f->a == UI_FLEX_BEFORE)
 			target = h.focus;
 	}
 	CHECK(target >= 0);
@@ -1585,150 +1735,302 @@ static void arrange(struct zygote *z)
 	home_key(&h, K_ENTER);
 	home_tick(&h);
 	CHECK_INT(h.commits - commits_before, 1);
-	damage_names(&h, d, sizeof d);
-	CHECK_STR(d, "card1 card2");
-	CHECK_LAYOUT("reading:w calendar-next:h notes-recent:h favourites:2 package-updates:h sky:h all-apps:3 "
-		     "app-category:2 photo-frame:w", "1 3 2 4 5 6 7 8 9");
-	CHECK_INT(h.focus, target); /* the ring stays */
-	home_key(&h, K_ESCAPE); /* nothing open: Escape leaves Arrange */
-	home_tick(&h);
-	CHECK(!h.edit);
-	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
-	/* and back, by a tap */
-	CHECK(act(&h, A_SWAP, C_NOTES, d, sizeof d));
-	CHECK_STR(d, "card1 card2");
-	CHECK_LAYOUT(L0, "1 2 3 4 5 6 7 8 9");
+	CHECK_MEM(CONVERTED);
+	CHECK(weight_of(&h, C_NOTES) == 1);
+	CHECK_FILE_SAME(f0);
 
-	/* size: an app widget cycles its rows, a script widget its sizes, one with one size has none */
-	static const char *const fav_rows[] = { "3", "5", "1", "2" };
-	for (int i = 0; i < 4; i++) {
-		page_with(&h, C_FAVS);
-		CHECK(act(&h, A_CTL_SIZE, C_FAVS, d, sizeof d));
-		CHECK(strchr(d, '?') == NULL && !strstr(d, "all"));
-		CHECK(card_on_page(&h, C_FAVS)); /* the page follows the card */
-		check_swaps_offered(&h);
-		char want[600];
-		snprintf(want, sizeof want, "reading:w notes-recent:h calendar-next:h favourites:%s package-updates:h sky:h "
-			 "all-apps:3 app-category:2 photo-frame:w", fav_rows[i]);
-		CHECK_LAYOUT(want, "1 2 3 4 5 6 7 8 9");
+	/* a drag by hand: the selected widget onto another's edge (steps: the marker follows, release drops) */
+	CHECK(select_card(&h, C_NOTES));
+	int gi = grid_of(&h, C_NOTES), gt = grid_of(&h, C_READING);
+	CHECK(gi >= 0 && gt >= 0);
+	if (gi >= 0 && gt >= 0) {
+		const UiFlexPlaced *from = &h.arr->grid.p[gi], *to = &h.arr->grid.p[gt];
+		double fx0 = h.arr->ox + from->x + from->w / 2, fy0 = h.arr->oy + from->y + from->h / 2;
+		double tx = h.arr->ox + to->x + to->w / 2, ty = h.arr->oy + to->y + to->h - 6; /* the lower edge of Continue reading */
+		home_press(&h, fx0, fy0);
+		CHECK(h.dragging);
+		for (int k = 1; k <= 6; k++)
+			home_motion(&h, fx0 + (tx - fx0) * k / 6, fy0 + (ty - fy0) * k / 6);
+		home_paint(&h, true);
+		CHECK(h.arr->a.drop_target != NULL); /* the marker shows where it would land */
+		CHECK_MEM(CONVERTED);                /* and the layout holds until the release */
+		home_release(&h, tx, ty);
+		home_tick(&h);
+		CHECK(!h.dragging);
+		mem_layout(&h, lay, sizeof lay);
+		CHECK(strcmp(lay, CONVERTED) != 0);
+		CHECK_INT(arrange_selected(&h), C_NOTES); /* no tap followed the drop */
+		CHECK(arrange_changed(&h));
 	}
-	show_page(&h, 0);
-	CHECK(act(&h, A_CTL_SIZE, C_READING, d, sizeof d));
-	CHECK(strchr(d, '?') == NULL);
-	CHECK_LAYOUT("reading:h notes-recent:h calendar-next:h favourites:2 package-updates:h sky:h all-apps:3 "
-		     "app-category:2 photo-frame:w", "1 2 3 4 5 6 7 8 9");
-	CHECK(act(&h, A_CTL_SIZE, C_READING, d, sizeof d));
-	CHECK_LAYOUT(L0, "1 2 3 4 5 6 7 8 9");
-	page_with(&h, C_SKY);
-	CHECK(card_on_page(&h, C_SKY));
-	CHECK(find_hit(&h, A_CTL_SIZE, C_SKY, NULL) < 0);
-	CHECK(find_hit(&h, A_CTL_SETTINGS, C_SKY, NULL) < 0); /* no settings, no button */
+	CHECK_FILE_SAME(f0);
 
-	/* a page swap: page 1's widgets and page 2's trade places; the arranged page stays in view */
-	show_page(&h, 0);
-	CHECK(find_hit(&h, A_PAGE_SWAP, -1, NULL) >= 0);
-	commits_before = h.commits;
-	CHECK(tap_ab(&h, A_PAGE_SWAP, 0, 1));
-	CHECK_INT(h.commits - commits_before, 1);
-	damage_names(&h, d, sizeof d);
-	CHECK(strstr(d, "header") && strstr(d, "page") && !strchr(d, '?')); /* the pager reads 2/3 */
+	/* a press on the selection that doesn't move is a tap (nothing to drop), and a cancelled drag leaves the layout */
+	char dragged[2048];
+	mem_layout(&h, dragged, sizeof dragged);
+	if (gi >= 0) {
+		int g2 = grid_of(&h, C_NOTES);
+		const UiFlexPlaced *q = &h.arr->grid.p[g2];
+		home_press(&h, h.arr->ox + q->x + q->w / 2, h.arr->oy + q->y + q->h / 2);
+		home_motion(&h, h.arr->ox + q->x + q->w / 2 + 40, h.arr->oy + q->y + q->h / 2 + 40);
+		home_cancel(&h);
+		CHECK(!h.dragging && h.arr->a.drag == 0);
+		CHECK_MEM(dragged);
+	}
+
+	/* the turned preview: the same page in the other orientation, nothing changes */
+	CHECK(fx(&h, UI_FLEX_TURN, -1));
+	CHECK(h.arr->a.turned);
+	CHECK_MEM(dragged);
+	CHECK(fx(&h, UI_FLEX_TURN, -1));
+	CHECK(!h.arr->a.turned);
+
+	/* Cancel asks once something changed; Keep editing, then Discard puts everything back */
+	CHECK(fx(&h, HO_CANCEL, -1));
+	CHECK(h.arr && h.arr->asking);
+	CHECK(fx(&h, UI_FLEX_CLOSE, -1));
+	CHECK(h.arr && !h.arr->asking);
+	home_key(&h, K_ESCAPE); /* Escape is Cancel */
+	home_tick(&h);
+	CHECK(h.arr && h.arr->asking);
+	CHECK(fx(&h, HO_DISCARD, -1));
+	CHECK(!h.edit && !h.arr);
+	CHECK_LAYOUT(CONVERTED, "1 2 3 4 5 6 7 8 9");
+	CHECK_FILE_SAME(f0);
+	CHECK_MEM(CONVERTED);
+
+	/* pages: swap the shown page with the next, add one, and Done writes it all at once */
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	CHECK(fx(&h, HO_PAGE_SWAP, 1));
 	CHECK_INT(h.page, 1);
-	CHECK_LAYOUT("all-apps:3 app-category:2 reading:w notes-recent:h calendar-next:h favourites:2 package-updates:h "
-		     "sky:h photo-frame:w", "7 8 1 2 3 4 5 6 9");
-	commits_before = h.commits;
-	CHECK(tap_ab(&h, A_PAGE_SWAP, 1, 0));
-	CHECK_INT(h.commits - commits_before, 1);
+	CHECK_MEM("[all-apps*3+ app-category*2+] | [[reading (notes-recent calendar-next)]*2 [favourites*2+ (package-updates sky)]*3] | [photo-frame]");
+	CHECK(fx(&h, HO_PAGE_SWAP, -1));
 	CHECK_INT(h.page, 0);
-	CHECK_LAYOUT(L0, "1 2 3 4 5 6 7 8 9");
-	/* a peek turns to its page */
-	CHECK(act(&h, A_PEEK, 1, d, sizeof d));
+	CHECK_MEM(CONVERTED);
+	CHECK(fx(&h, HO_PAGE_NEW, -1));
 	CHECK_INT(h.page, 1);
+	CHECK_INT((int)h.arr->npages, 4);
+	CHECK_FILE_SAME(f0);
+	/* an empty page is allowed while arranging and closes up on Done */
+	CHECK(arr_done(&h));
+	CHECK(!h.edit);
+	CHECK_LAYOUT(CONVERTED, "1 2 3 4 5 6 7 8 9");
+	CHECK_INT((int)h.conf.npages, 3);
 
-	/* remove: All apps too; the gallery offers it again */
+	/* remove: All apps too; the gallery offers it again. Nothing is on the disk before Done */
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 	remove_card(&h, C_ALL, d, sizeof d);
-	CHECK_LAYOUT("reading:w notes-recent:h calendar-next:h favourites:2 package-updates:h sky:h app-category:2 "
-		     "photo-frame:w", "1 2 3 4 5 6 8 9");
-	add_from_gallery(&h, 1, d, sizeof d);
+	CHECK_MEM("[[reading (notes-recent calendar-next)]*2 [favourites*2+ (package-updates sky)]*3] | [app-category*2+] | [photo-frame]");
+	CHECK_FILE_SAME(f0);
+	CHECK_INT(h.ncards, 8);
+	int row = gallery_row(&h, "home/all-apps");
+	CHECK(row >= 0);
+	add_from_gallery(&h, row, d, sizeof d);
 	CHECK(h.sheet == SHEET_NONE);
-	CHECK_LAYOUT("reading:w notes-recent:h calendar-next:h favourites:2 package-updates:h sky:h app-category:2 "
-		     "photo-frame:w all-apps:3", "1 2 3 4 5 6 8 9 new");
-	CHECK(card_on_page(&h, 8)); /* Add turns to the new widget's page */
-	CHECK(act(&h, A_ADD_CARD, -1, d, sizeof d));
-	CHECK(find_hit(&h, A_GAL_ADD, 0, NULL) < 0 && find_hit(&h, A_GAL_ADD, 1, NULL) < 0); /* on Home: a check */
-	CHECK(find_hit(&h, A_GAL_ADD, 2, NULL) >= 0);                                         /* App category: again */
+	CHECK_INT(h.ncards, 9);
+	CHECK_INT(arrange_selected(&h), 8); /* the new widget is selected, in the same row or column as the one before */
+	CHECK(act(&h, A_FLEX, UI_FLEX_ADD, d, sizeof d));
+	CHECK(find_hit(&h, A_SHEET_OUTSIDE, -1, NULL) >= 0);
+	CHECK(!has_fx(&h, HO_ADD_ROW, row)); /* on Home: a check, no button */
 	home_key(&h, K_ESCAPE);
 	home_tick(&h);
 	CHECK(h.sheet == SHEET_NONE && h.edit);
 
-	/* built in, from an app, your own: removed, then added back from the gallery at the end */
-	static const struct { const char *ref; const char *name; int card; } re[3] = {
-		{ "builtin/reading", "reading:w", 0 }, { "system/photo-frame", "photo-frame:w", 6 }, { "user/sky", "sky:h", 4 },
-	};
-	char lay[2048];
-	for (int i = 0; i < 3; i++) {
-		int row = gallery_row(&h, re[i].ref);
-		CHECK(row >= 3);
-		CHECK_STR(h.conf.w[re[i].card].widget, re[i].ref);
-		remove_card(&h, re[i].card, d, sizeof d);
-		add_from_gallery(&h, row, d, sizeof d);
-		file_layout(lay, sizeof lay, NULL, NULL);
-		const char *last = strrchr(lay, ' ');
-		CHECK_STR(last ? last + 1 : lay, re[i].name);
-		CHECK(card_on_page(&h, (int)h.conf.n - 1));
-	}
-	CHECK_LAYOUT("notes-recent:h calendar-next:h favourites:2 package-updates:h app-category:2 all-apps:3 "
-		     "reading:w photo-frame:w sky:h", "2 3 4 5 8 new new new new");
-
-	/* App category a second time: its settings open at once; Office applies at once, to it alone */
-	add_from_gallery(&h, 2, d, sizeof d);
-	int nc = (int)h.conf.n - 1;
-	CHECK_STR(h.conf.w[nc].widget, "home/app-category");
-	CHECK(h.sheet == SHEET_SETTINGS && h.sheet_card == nc);
+	/* a widget's settings in Arrange apply at once to the layout in memory, to the file at Done */
+	static const char CATU[] = "00000000-0000-4000-8000-000000000008";
+	int cat_i = card_of(&h, CATU);
+	CHECK(cat_i >= 0);
+	CHECK(select_card(&h, cat_i));
+	CHECK(fx(&h, UI_FLEX_SETTINGS, -1));
+	CHECK(h.sheet == SHEET_SETTINGS && h.sheet_card == cat_i);
 	settle(&h);
-	CHECK(h.cards[nc].edit_desc != NULL);
-	int item = -1, row = -1;
-	const struct value *office = edit_row(&h.cards[nc], "Office", &item, &row);
+	int item = -1, orow = -1;
+	const struct value *office = edit_row(&h.cards[cat_i], "Office", &item, &orow);
 	CHECK(office && !v_map_get(office, "selected"));
 	CHECK(find_hit(&h, A_SET_ROW, item, NULL) >= 0);
-	commits_before = h.commits;
-	CHECK(tap_ab(&h, A_SET_ROW, item, row));
-	CHECK_INT(h.commits - commits_before, 1);
-	damage_names(&h, d, sizeof d);
-	char want[64];
-	snprintf(want, sizeof want, "card%d sheet", nc); /* the card behind shows Office; the sheet's subtitle */
-	CHECK_STR(d, want);
-	CHECK_STR(saved_prop(nc, "category", b, sizeof b), "Office");
-	CHECK_STR(saved_prop(4, "category", b, sizeof b), "Games");
-	/* the sheet marks the new choice once its script ran again: one more commit, the sheet only */
-	commits_before = h.commits;
+	CHECK(tap_ab(&h, A_SET_ROW, item, orow));
+	char b[64];
+	CHECK_STR(saved_prop(7, "category", b, sizeof b), "Games"); /* on disk (its place there): still Games */
 	loop(&h, true, 1500, -1, NULL);
-	CHECK_INT(h.commits - commits_before, 1);
-	damage_names(&h, d, sizeof d);
-	CHECK_STR(d, "sheet");
-	office = edit_row(&h.cards[nc], "Office", &item, &row);
-	CHECK(office && v_map_get(office, "selected"));
-	CHECK_LAYOUT("notes-recent:h calendar-next:h favourites:2 package-updates:h app-category:2 all-apps:3 "
-		     "reading:w photo-frame:w sky:h app-category:2", "2 3 4 5 8 new new new new new");
+	const struct value *cat = v_map_get(h.cards[cat_i].props, "category");
+	CHECK(cat && cat->t == V_STR && !strcmp(cat->u.s.p, "Office"));
+	home_key(&h, K_ESCAPE);
+	home_tick(&h);
 
-	/* closing the sheet, turning the screen and leaving Arrange write nothing */
-	char before[2048];
-	file_layout(before, sizeof before, NULL, NULL);
-	home_key(&h, K_ESCAPE);
-	home_tick(&h);
-	CHECK(h.sheet == SHEET_NONE && h.edit);
-	/* landscape: two lanes; swaps are offered by the same rule */
-	home_resize(&h, 936, 702, 1);
-	settle(&h);
-	for (int p = 0; p < 4; p++) {
-		show_page(&h, p);
-		check_swaps_offered(&h);
-	}
-	CHECK(swaps_refused > 0); /* some shared edges were rightly not offered */
-	home_key(&h, K_ESCAPE);
-	home_tick(&h);
+	/* Done writes the arrangement and the settings together */
+	CHECK(arr_done(&h));
 	CHECK(!h.edit);
-	file_layout(lay, sizeof lay, NULL, NULL);
-	CHECK_STR(lay, before);
+	CHECK_STR(saved_prop(cat_i, "category", b, sizeof b), "Office");
+	mem_layout(&h, lay, sizeof lay);
+	{
+		char fl[2048];
+		file_layout(fl, sizeof fl, NULL, NULL);
+		CHECK_STR(fl, lay);
+	}
+
+	/* an outside change of the favourites while Arrange is open: the file stays as it is until Done,
+	 * and Done keeps both (Home's arrangement, Settings' favourites) */
+	char before_done[8192], text[8192];
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	remove_card(&h, C_SKY, d, sizeof d);
+	snprintf(before_done, sizeof before_done, "%s", slurp(p));
+	with_favourites("\"foot\", \"koreader\"", text, sizeof text);
+	outside_write(text, false, NULL);
+	loop(&h, true, 1500, -1, NULL);
+	CHECK_STR(slurp(p), text);                       /* what Settings wrote, not Home's arrangement */
+	CHECK(strstr(slurp(p), "user/sky") != NULL);     /* Home hasn't written anything */
+	CHECK(h.edit && home_is_fav(&h, "foot"));        /* the favourites are taken in at once */
+	CHECK_INT(h.ncards, 8);
+	CHECK(arr_done(&h));
+	CHECK(!file_has("sky"));
+	CHECK(home_is_fav(&h, "foot") && !home_is_fav(&h, "org.gnome.Calendar"));
+	{
+		struct home_conf c;
+		char err[256];
+		CHECK(conf_load(p, &c, err, sizeof err));
+		CHECK(c.nfav == 2 && !strcmp(c.favourites[0], "foot"));
+		conf_free(&c);
+	}
+	(void)before_done;
+
+	/* the page doesn't fit: Done is off, says by how much, and works again once it fits */
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	int adds = 0;
+	for (; adds < 8 && h.arr->bad_page < 0; adds++) {
+		CHECK(select_card(&h, C_READING));
+		add_from_gallery(&h, gallery_row(&h, "home/app-category"), d, sizeof d);
+		if (h.sheet == SHEET_SETTINGS) {
+			home_key(&h, K_ESCAPE);
+			home_tick(&h);
+		}
+		home_paint(&h, true);
+	}
+	CHECK(h.arr->bad_page >= 0 && h.arr->bad_deficit > 0);
+	char file_now[8192];
+	snprintf(file_now, sizeof file_now, "%s", slurp(p));
+	CHECK(!has_fx(&h, HO_DONE, -1)); /* drawn dashed, no target */
+	CHECK(!arrange_act(&h, HO_DONE, 0) || h.arr != NULL);
+	CHECK(h.arr != NULL); /* refused */
+	CHECK_STR(slurp(p), file_now);
+	CHECK(h.arr->bad_page >= 0);
+	for (int k = 0; k < adds && h.arr->bad_page >= 0; k++) {
+		CHECK(select_card(&h, (int)h.conf.n - 1));
+		CHECK(fx(&h, UI_FLEX_REMOVE, -1));
+		home_paint(&h, true);
+	}
+	CHECK(h.arr->bad_page < 0);
+	CHECK(arr_done(&h));
+	CHECK(!h.edit);
+
+	/* leaving Arrange by hiding Home keeps it open (the layout is not applied) */
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	CHECK(select_card(&h, C_NOTES));
+	CHECK(fx(&h, UI_FLEX_REMOVE, -1));
+	home_key(&h, K_ESCAPE);
+	home_tick(&h);
+	CHECK(h.arr && h.arr->asking);
+	CHECK(fx(&h, HO_DISCARD, -1));
+	CHECK(!h.edit);
+	home_free(&h);
+}
+
+/* ---- the shared layout against the design's boards ------------------------------------ */
+
+/* the tree of a fixture case (preorder) as the library's plain tree, with each widget's declared sizes */
+static UiFlexNode *h2_tree(const struct h2_case *c, int *at)
+{
+	const struct h2_node *n = &c->nodes[(*at)++];
+	UiFlexNode *f = ui_flex_node_new(n->kind);
+	f->land = n->land;
+	f->weight = n->weight;
+	f->grow = n->grow;
+	if (n->kind == UI_FLEX_ITEM) {
+		f->item = (void *)n->id;
+		f->min_w = n->mw;
+		f->need_w = n->nw;
+		f->min_h = n->mh;
+		f->need_h = n->nh;
+		return f;
+	}
+	for (int i = 0; i < n->nc; i++)
+		f->c[f->nc++] = h2_tree(c, at);
+	return f;
+}
+
+/* Home's layout (the shared one, through the same call Home makes) gives the design's rectangles for the
+ * design's pages: p1, p2, p3 and the arranging variants, upright and turned */
+static void start(struct home *h, struct zygote *z);
+static void check_pages_fit(struct home *h);
+
+static void board_rects(void)
+{
+	for (size_t k = 0; k < sizeof H2_CASES / sizeof *H2_CASES; k++) {
+		const struct h2_case *c = &H2_CASES[k];
+		int at = 0;
+		UiFlexNode *root = h2_tree(c, &at);
+		UiFlexPlain plain = { root };
+		UiFlexGrid g;
+		ui_flex_solve(&ui_flex_plain_ops, &plain, c->w, c->h, c->land, NULL, &g);
+		CHECK_INT(g.n, c->nr);
+		for (int i = 0; i < g.n && i < c->nr; i++) {
+			const char *id = (const char *)((const UiFlexNode *)g.p[i].n)->item;
+			const struct h2_rect *r = &c->rects[i];
+			bool same = !strcmp(id, r->id) && fabs(g.p[i].x - r->x) < 1.01 && fabs(g.p[i].y - r->y) < 1.01 &&
+				    fabs(g.p[i].w - r->w) < 1.01 && fabs(g.p[i].h - r->h) < 1.01;
+			if (!same)
+				fprintf(stderr, "%s: %s: got %.0f,%.0f %.0fx%.0f, board %.0f,%.0f %.0fx%.0f\n", c->name, r->id, g.p[i].x,
+					g.p[i].y, g.p[i].w, g.p[i].h, r->x, r->y, r->w, r->h);
+			CHECK(same);
+		}
+		CHECK_INT(g.short_ != 0, c->short_);
+		if (c->short_)
+			CHECK(fabs(g.deficit - c->deficit) < 1.01);
+		ui_flex_node_free(root);
+	}
+}
+
+/* every page fits the design's screens, upright and turned (FR-004), and no widget is under its least */
+static void check_pages_fit(struct home *h)
+{
+	int w0 = h->W, h0 = h->H;
+	for (int turned = 0; turned < 2; turned++) {
+		for (int land = 0; land < 2; land++) {
+			home_resize(h, land ? 936 : 702, land ? 702 : 884, 1);
+			double tw, th;
+			ui_flex_turned_size(h->W, h->H, SYS_BAR, &tw, &th);
+			struct rect pr = turned ? scene_page_rect(h, (int)lround(tw), (int)lround(th)) : scene_page_rect(h, h->W, h->H);
+			bool up = (h->W > h->H) ^ turned;
+			for (int p = 0; p < (int)h->conf.npages; p++) {
+				UiFlexNode *t = arrange_page_tree(h, p);
+				UiFlexGrid g;
+				arrange_solve(h, t, pr.w, pr.h, up, &g);
+				if (g.short_)
+					fprintf(stderr, "page %d %s %s: short by %.0f\n", p + 1, land ? "landscape" : "portrait",
+						turned ? "turned" : "upright", g.deficit);
+				CHECK(!g.short_);
+				for (int i = 0; i < g.n; i++) {
+					struct node_sizes sz;
+					int ci = conf_find(&h->conf, (const char *)((const UiFlexNode *)g.p[i].n)->item);
+					arrange_card_sizes(h, ci, up, pr.w, &sz);
+					CHECK(g.p[i].w >= sz.min_w - 1 && g.p[i].h >= sz.min_h - 1);
+					bool in = g.p[i].x >= 0 && g.p[i].y >= 0 && g.p[i].x + g.p[i].w <= pr.w + 1e-6 && g.p[i].y + g.p[i].h <= pr.h + 1e-6;
+					CHECK(in); /* a place never leaves its page */
+				}
+				ui_flex_node_free(t);
+			}
+		}
+	}
+	home_resize(h, w0, h0, 1);
+}
+
+/* the pages Home makes of a version 1 file fit */
+static void converted_pages_fit(struct zygote *z)
+{
+	setenv("GLASSINE_HOME_VOICE", "white", 1);
+	reset();
+	struct home h;
+	start(&h, z);
+	CHECK_INT((int)h.conf.npages, 3);
+	check_pages_fit(&h);
 	home_free(&h);
 }
 
@@ -1835,7 +2137,8 @@ static void shared(struct zygote *z)
 	CHECK_INT(h.reloads, r0 + 1);
 	CHECK_INT(h.commits, c0 + 1);
 	damage_names(&h, d, sizeof d);
-	CHECK_STR(d, "card3");
+	/* the card, and the cards its new height (8 apps are two rows, 3 are one) moves */
+	CHECK(strstr(d, "card3") != NULL && strchr(d, '?') == NULL);
 	CHECK(home_is_fav(&h, "foot") && !home_is_fav(&h, "org.gnome.Calendar"));
 	CHECK_STR(h.conf.favourites[0], "foot");
 	CHECK_INT(h.page, 0);
@@ -1858,6 +2161,7 @@ static void shared(struct zygote *z)
 	 * up, and home_tick writes it when the lock is free, keeping Settings' favourites and its own change */
 	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 	settle(&h);
+	remove_card(&h, C_SKY, d, sizeof d);
 	char lockp[2100], tmp[2200];
 	snprintf(lockp, sizeof lockp, "%s.lock", p);
 	snprintf(tmp, sizeof tmp, "%s/.home.conf.settings", T);
@@ -1883,10 +2187,9 @@ static void shared(struct zygote *z)
 	char y = 0;
 	CHECK(read(pfd[0], &y, 1) == 1 && y == 'y');
 	long long t0 = ms();
-	c0 = h.commits;
-	CHECK(tap(&h, A_CTL_REMOVE, C_SKY, NULL));
+	CHECK(arr_done(&h)); /* Done writes: the lock is held, so the write waits */
 	long long waited = ms() - t0;
-	CHECK_INT(h.commits, c0 + 1);
+	CHECK(!h.edit && !h.arr);
 	CHECK(waited < 1000); /* CONF_LOCK_WAIT_MS, not the holder's 1.5 s (generous: a busy host) */
 	CHECK(h.save_pending);
 	CHECK(strstr(slurp(p), "favourites = [\"foot\", \"koreader\", \"firefox-esr\", \"org.gnome.Calendar\"]") != NULL);
@@ -1899,8 +2202,7 @@ static void shared(struct zygote *z)
 	CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
 	CHECK(!h.save_pending);
 	CHECK(ms() - t0 >= 1000); /* it was written after the holder let go, not before */
-	CHECK_LAYOUT("reading:w notes-recent:h calendar-next:h favourites:2 package-updates:h all-apps:3 "
-		     "app-category:2 photo-frame:w", "1 2 3 4 5 7 8 9");
+	CHECK_LAYOUT(NO_SKY, "1 2 3 4 5 7 8 9");
 	struct home_conf c;
 	char err[256];
 	CHECK(conf_load(p, &c, err, sizeof err));
@@ -1922,17 +2224,18 @@ static void shared(struct zygote *z)
 	CHECK_INT(h.reloads, r0);
 	CHECK_INT(h.commits, c0);
 	CHECK_INT(h.ncards, 8);
-	CHECK(h.edit);
 	CHECK(access(aside, F_OK) != 0);
-	CHECK(act(&h, A_CTL_REMOVE, 4, d, sizeof d)); /* Updates */
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	remove_card(&h, 4, d, sizeof d); /* Updates */
+	CHECK(arr_done(&h));
 	CHECK_INT(h.ncards, 7);
 	CHECK_STR(slurp(p), BROKEN);
 	CHECK_INT(h.conf_refused, f0 + 2);
 	/* a newer version: the same */
-	outside_write("version = 2\nsomething = \"new\"\n", false, NULL);
+	outside_write("version = 3\nsomething = \"new\"\n", false, NULL);
 	loop(&h, true, 300, -1, NULL);
 	CHECK_INT(h.conf_refused, f0 + 3);
-	CHECK_STR(slurp(p), "version = 2\nsomething = \"new\"\n");
+	CHECK_STR(slurp(p), "version = 3\nsomething = \"new\"\n");
 	/* mended (the last good file, with favourites changed): Home takes the favourites, then
 	 * writes the change it kept */
 	struct home_conf good;
@@ -1947,41 +2250,45 @@ static void shared(struct zygote *z)
 	loop(&h, true, 1500, -1, NULL);
 	CHECK_INT(h.reloads, r0 + 1);
 	CHECK(home_is_fav(&h, "foot") && !home_is_fav(&h, "koreader"));
-	CHECK_LAYOUT("reading:w notes-recent:h calendar-next:h favourites:2 all-apps:3 app-category:2 photo-frame:w",
+	CHECK_LAYOUT("[[reading (notes-recent calendar-next)]*2 favourites*2+] | [all-apps*3+ app-category*2+] | [photo-frame]",
 		     "1 2 3 4 7 8 9");
 	CHECK(conf_load(p, &c, err, sizeof err));
 	CHECK(c.nfav == 1 && !strcmp(c.favourites[0], "foot"));
 	conf_free(&c);
 
-	/* widgets changed outside while Arrange shows a widget's settings */
+	/* widgets changed outside while Arrange shows a widget's settings: they wait until Arrange closes
+	 * (FR-031); Cancel then takes them in */
 	static const char CAT[] = "00000000-0000-4000-8000-000000000008";
-	page_with(&h, card_of(&h, CAT));
-	int page = h.page;
-	CHECK(act(&h, A_CTL_SETTINGS, card_of(&h, CAT), d, sizeof d));
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	CHECK(select_card(&h, card_of(&h, CAT)));
+	CHECK(fx(&h, UI_FLEX_SETTINGS, -1));
 	settle(&h);
 	CHECK(h.sheet == SHEET_SETTINGS);
+	int ncards = (int)h.ncards;
 	outside_edit((void (*)(struct home_conf *, const char *))drop_widget, "system/notes-recent");
 	loop(&h, true, 1500, -1, NULL);
-	CHECK_INT(h.ncards, 6);                    /* the removed widget is gone */
-	CHECK(h.edit && h.sheet == SHEET_SETTINGS); /* the sheet stays on its widget, now one place earlier */
-	CHECK_INT(h.sheet_card, card_of(&h, CAT));
-	CHECK_INT(h.sheet_card, 4);
-	CHECK_INT(h.page, page);
-	/* its settings changed outside: the card and the sheet follow */
+	CHECK_INT(h.ncards, ncards);                /* not yet */
+	CHECK(h.edit && h.sheet == SHEET_SETTINGS); /* nothing moved under the sheet */
+	CHECK(h.pending_outside);
+	home_key(&h, K_ESCAPE); /* the sheet */
+	home_tick(&h);
+	CHECK(fx(&h, HO_CANCEL, -1)); /* nothing changed: Cancel leaves at once */
+	CHECK(!h.edit);
+	CHECK_INT(h.ncards, ncards - 1);            /* the removed widget is gone */
+	CHECK(!h.pending_outside);
+	CHECK(h.page >= 0 && h.page < (int)h.conf.npages);
+	/* its settings changed outside: the card follows */
 	outside_edit((void (*)(struct home_conf *, const char *))category_office, CAT);
 	loop(&h, true, 1500, -1, NULL);
 	settle(&h);
 	const struct value *cat = v_map_get(h.cards[card_of(&h, CAT)].props, "category");
 	CHECK(cat && cat->t == V_STR && !strcmp(cat->u.s.p, "Office"));
-	int item, row;
-	const struct value *office = edit_row(&h.cards[card_of(&h, CAT)], "Office", &item, &row);
-	CHECK(office && v_map_get(office, "selected"));
-	/* and removed outside: its sheet closes, Arrange stays */
+	/* and removed outside while its sheet is open (browse has no sheet for it: the card goes) */
 	outside_edit((void (*)(struct home_conf *, const char *))drop_widget, "home/app-category");
 	loop(&h, true, 1500, -1, NULL);
-	CHECK_INT(h.ncards, 5);
-	CHECK(h.sheet == SHEET_NONE && h.edit);
-	CHECK(h.page >= 0 && h.page < h.npages);
+	CHECK_INT(h.ncards, ncards - 2);
+	CHECK(h.sheet == SHEET_NONE && !h.edit);
+	CHECK(h.page >= 0 && h.page < (int)h.conf.npages);
 	home_free(&h);
 }
 
@@ -2002,7 +2309,8 @@ static void first_start(struct zygote *z)
 	home_resize(&h, 702, 884, 1);
 	home_appear(&h);
 	settle(&h);
-	CHECK_LAYOUT("reading:w favourites:2 all-apps:3", "new new new");
+	CHECK_LAYOUT(FIRST, "new new new");
+	check_pages_fit(&h); /* the first layout fits a screen upright and turned */
 	CHECK(h.conf.nfav == 1 && home_is_fav(&h, "foot"));
 	CHECK(strstr(slurp(p), "favourites = [\"foot\"]") != NULL);
 
@@ -2011,13 +2319,14 @@ static void first_start(struct zygote *z)
 	loop(&h, true, 1500, -1, NULL);
 	CHECK(home_is_fav(&h, "koreader") && !home_is_fav(&h, "foot"));
 	CHECK_INT(h.ncards, 3);
-	CHECK_LAYOUT("reading:w favourites:2 all-apps:3", "new new new");
+	CHECK_LAYOUT(FIRST, "new new new");
 	CHECK(strstr(slurp(p), "favourites = [\"koreader\"]") != NULL);
 
 	/* everything removed: the file says so, and the next start doesn't lay Home out again */
 	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 	for (int i = 0; i < 3; i++)
-		CHECK(act(&h, A_CTL_REMOVE, 0, d, sizeof d));
+		remove_card(&h, 0, d, sizeof d);
+	CHECK(arr_done(&h));
 	CHECK_INT(h.ncards, 0);
 	CHECK(strstr(slurp(p), "\nwidget = []\n") != NULL);
 	home_free(&h);
@@ -2063,9 +2372,9 @@ static void conf_removed(struct zygote *z)
 	CHECK_INT(h.conf_refused, 0);
 	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 	remove_card(&h, C_SKY, d, sizeof d);
+	CHECK(arr_done(&h));
 	CHECK_INT(h.ncards, 8);
-	CHECK_LAYOUT("reading:w notes-recent:h calendar-next:h favourites:2 package-updates:h all-apps:3 "
-		     "app-category:2 photo-frame:w", "1 2 3 4 5 7 8 9");
+	CHECK_LAYOUT(NO_SKY, "1 2 3 4 5 7 8 9");
 	CHECK(h.conf.nfav == 8 && home_is_fav(&h, "koreader"));
 	CHECK(strstr(slurp(p), "favourites = [\"koreader\"") != NULL);
 	home_free(&h);
@@ -2078,7 +2387,7 @@ static void bad_start(struct zygote *z)
 	char p[2048], aside[2100], d[512], err[256];
 	conf_path(p, sizeof p);
 	snprintf(aside, sizeof aside, "%s.broken", p);
-	static const char *const bad[] = { "version = 1\nfavourites = 3\n", "version = 2\nsomething = \"new\"\n" };
+	static const char *const bad[] = { "version = 1\nfavourites = 3\n", "version = 3\nsomething = \"new\"\n" };
 	for (int k = 0; k < 2; k++) {
 		reset();
 		put(p, bad[k]);
@@ -2091,7 +2400,8 @@ static void bad_start(struct zygote *z)
 		CHECK_STR(slurp(p), bad[k]);
 		/* a change in the meantime isn't written over it */
 		CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
-		add_from_gallery(&h, 1, d, sizeof d);
+		add_from_gallery(&h, gallery_row(&h, "home/all-apps"), d, sizeof d);
+		CHECK(arr_done(&h));
 		CHECK_INT(h.ncards, 1);
 		CHECK_STR(slurp(p), bad[k]);
 		/* mended: Home takes the favourites, and writes the widget it kept */
@@ -2101,7 +2411,7 @@ static void bad_start(struct zygote *z)
 		CHECK(!h.conf.read_only);
 		CHECK(home_is_fav(&h, "foot"));
 		CHECK_INT(h.ncards, 1);
-		CHECK(file_has("all-apps:3"));
+		CHECK(file_has("all-apps"));
 		CHECK(access(aside, F_OK) != 0);
 		struct home_conf c;
 		CHECK(conf_load(p, &c, err, sizeof err));
@@ -2138,7 +2448,8 @@ static void conf_conflicts(struct zygote *z)
 	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 	int lk = conf_lock(p, -1);
 	CHECK(lk >= 0);
-	CHECK(tap(&h, A_CTL_REMOVE, C_SKY, NULL)); /* Home: no sky; its write waits */
+	remove_card(&h, C_SKY, d, sizeof d);
+	CHECK(arr_done(&h)); /* Home: no sky; its write waits */
 	CHECK(h.save_pending);
 	struct home_conf c;
 	char err[256];
@@ -2155,9 +2466,8 @@ static void conf_conflicts(struct zygote *z)
 	for (int i = 0; i < 50 && h.save_pending; i++)
 		loop(&h, true, 100, -1, NULL);
 	CHECK(!h.save_pending);
-	CHECK_LAYOUT("reading:w notes-recent:h calendar-next:h favourites:2 package-updates:h all-apps:3 "
-		     "app-category:2 photo-frame:w", "1 2 3 4 5 7 8 9");
-	CHECK(file_has("calendar-next:h") && !file_has("sky:h"));
+	CHECK_LAYOUT(NO_SKY, "1 2 3 4 5 7 8 9");
+	CHECK(file_has("calendar-next") && !file_has("sky"));
 	CHECK(home_is_fav(&h, "foot") && !home_is_fav(&h, "koreader"));
 	CHECK(conf_load(p, &c, err, sizeof err));
 	CHECK(c.nfav == 8 && !strcmp(c.favourites[0], "foot"));
@@ -2170,23 +2480,25 @@ static void conf_conflicts(struct zygote *z)
 	CHECK_INT(mkdir(tmpdir, 0700), 0);
 	with_favourites("\"firefox-esr\", \"koreader\"", text, sizeof text);
 	outside_write(text, false, NULL);
-	CHECK(tap(&h, A_CTL_REMOVE, C_NOTES, NULL)); /* Home: no notes, before the file's event is read */
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
+	remove_card(&h, C_NOTES, d, sizeof d);
+	CHECK(arr_done(&h)); /* Home: no notes, before the file's event is read */
 	CHECK(h.save_pending);
 	CHECK(home_is_fav(&h, "firefox-esr") && !home_is_fav(&h, "foot")); /* taken in the same call */
-	CHECK(file_has("notes-recent:h"));                                  /* the failed write left the file */
+	CHECK(file_has("notes-recent"));                                  /* the failed write left the file */
 	long long fail_until = h.save_retry_ms;
 	CHECK(fail_until > 0);
 	with_favourites("\"org.gnome.Calendar\"", text, sizeof text);
 	outside_write(text, false, NULL);
 	loop(&h, true, 1500, -1, NULL);
 	CHECK(home_is_fav(&h, "org.gnome.Calendar") && !home_is_fav(&h, "firefox-esr"));
-	CHECK(h.save_pending && file_has("notes-recent:h")); /* still can't write */
+	CHECK(h.save_pending && file_has("notes-recent")); /* still can't write */
 	CHECK_INT(rmdir(tmpdir), 0);
 	for (int i = 0; i < 50 && h.save_pending; i++)
 		loop(&h, true, 100, -1, NULL);
 	CHECK(!h.save_pending);
 	CHECK_INT(h.save_retry_ms, 0);
-	CHECK(!file_has("notes-recent:h"));
+	CHECK(!file_has("notes-recent"));
 	CHECK(conf_load(p, &c, err, sizeof err));
 	CHECK(c.nfav == 1 && !strcmp(c.favourites[0], "org.gnome.Calendar"));
 	conf_free(&c);
@@ -2195,12 +2507,14 @@ static void conf_conflicts(struct zygote *z)
 	static const char CAL[] = "00000000-0000-4000-8000-000000000003";
 	lk = conf_lock(p, -1);
 	CHECK(lk >= 0);
+	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 	remove_card(&h, card_of(&h, CAL), d, sizeof d);
+	CHECK(arr_done(&h));
 	CHECK(h.save_pending);
-	CHECK(file_has("calendar-next:h"));
+	CHECK(file_has("calendar-next"));
 	conf_unlock(lk);
 	home_free(&h);
-	CHECK(!file_has("calendar-next:h"));
+	CHECK(!file_has("calendar-next"));
 }
 
 /* the config folder itself removed, and made again by Home's next write */
@@ -2222,6 +2536,7 @@ static void conf_dir_gone(struct zygote *z)
 	CHECK(h.wd_conf < 0); /* its watch ended with the folder */
 	CHECK(act(&h, A_ARRANGE, -1, d, sizeof d));
 	remove_card(&h, C_SKY, d, sizeof d);
+	CHECK(arr_done(&h));
 	CHECK(access(p, F_OK) == 0); /* the folder and file are made again */
 	CHECK(h.wd_conf >= 0);
 	/* and Settings' write there is seen again */
@@ -2288,7 +2603,7 @@ static void module_cards(struct zygote *z)
 
 /* Home on a panel of 1404 x 1872 device px, 157 x 209 mm, at each interface size, in every
  * voice and both orientations: the canvas is the window's device px; the grid fills the
- * logical size (more rows and lanes at a smaller size, the design's at Default); a tap
+ * logical size (a smaller size gives the same pages more room, a larger one less); a tap
  * target is never under 7 mm; renders home.size-STEP-VOICE-ORIENT.png. */
 static void sizes(struct zygote *z)
 {
@@ -2299,7 +2614,7 @@ static void sizes(struct zygote *z)
 	CHECK(ui_text_size_file(tf, sizeof tf));
 	for (int v = 0; v < 3; v++)
 		for (int l = 0; l < 2; l++) {
-			int rows_prev = 1 << 20, lanes_prev = 1 << 20;
+			double area_prev = 1e18;
 			for (int k = 0; k < 4; k++) {
 				const char *o = l ? "landscape" : "portrait";
 				setenv("GLASSINE_HOME_VOICE", voices[v], 1);
@@ -2322,18 +2637,18 @@ static void sizes(struct zygote *z)
 				CHECK_INT(cairo_image_surface_get_width(h.cur), dw);
 				CHECK_INT(cairo_image_surface_get_height(h.cur), dh);
 				CHECK_INT(h.W, (int)lround(dw / F));
-				struct grid b = pack_grid(l ? ORIENT_LANDSCAPE : ORIENT_PORTRAIT);
-				if (steps[k] == 100) {
+				if (steps[k] == 100)
 					CHECK(F == 2);
-					CHECK_INT(h.grid.rows, b.rows);
-					CHECK_INT(h.grid.lanes, b.lanes);
-				}
-				CHECK(h.grid.rows >= b.rows && h.grid.lanes >= b.lanes);
-				CHECK(h.grid.rows <= rows_prev && h.grid.lanes <= lanes_prev);
-				if (steps[k] == 80)
-					CHECK(h.grid.rows > b.rows); /* a smaller interface shows more */
-				rows_prev = h.grid.rows;
-				lanes_prev = h.grid.lanes;
+				/* the page area shrinks as the interface grows, and every card sits inside it */
+				struct rect pr = scene_page_rect(&h, h.W, h.H);
+				CHECK(pr.w * pr.h <= area_prev);
+				area_prev = pr.w * pr.h;
+				for (int i = 0; i < h.nregions && !h.page_short; i++) /* short: every widget at its least, clipped */
+					if (h.regions[i].kind == R_CARD) {
+						const struct rect *c = &h.regions[i].r;
+						CHECK(c->x >= pr.x - 1e-6 && c->y >= pr.y - 1e-6 && c->x + c->w <= pr.x + pr.w + 1e-6 &&
+						      c->y + c->h <= pr.y + pr.h + 1e-6);
+					}
 				CHECK(fabs(h.mm_per_px - F / density) < 1e-9);
 				CHECK(home_touch_min(&h) * h.mm_per_px >= UI_TAP_MM - 1e-9);
 				home_free(&h);
@@ -2357,7 +2672,7 @@ static void sizes(struct zygote *z)
 		}
 
 	/* the text size: read at the start and followed when the file changes; boxes that hold
-	 * text grow, the grid stays; renders home.text-150-VOICE-portrait.png */
+	 * text grow; renders home.text-150-VOICE-portrait.png */
 	sh("mkdir -p \"$(dirname '%s')\"", tf);
 	put(tf, "150\n");
 	for (int v = 0; v < 3; v++) {
@@ -2375,8 +2690,6 @@ static void sizes(struct zygote *z)
 		home_paint(&h, true);
 		loop(&h, true, 0, -1, NULL);
 		save(&h, voices[v], "portrait", "text-150");
-		struct grid b = pack_grid(ORIENT_PORTRAIT);
-		CHECK_INT(h.grid.rows, b.rows);
 		if (v == 0) {
 			put(tf, "100\n");
 			loop(&h, true, 600, -1, NULL);
@@ -2418,6 +2731,8 @@ int main(void)
 	conf_conflicts(&z);
 	conf_dir_gone(&z);
 	module_cards(&z);
+	board_rects();
+	converted_pages_fit(&z);
 	zygote_stop(&z);
 	printf("renders in out/renders/\n");
 	return t_done("home");

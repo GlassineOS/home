@@ -2,6 +2,9 @@
 name = "Recent notes"
 icon = "edit_note"
 description = "Your three newest notes."
-sizes = ["half", "wide"]
+min_width = 220
+min_height = 144
+preferred_width = 340
+preferred_height = 186
 reads = ["~/data/notes.lua"]
 refresh = { on_change = true }

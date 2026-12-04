@@ -329,6 +329,7 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl
 {
 	W.px = lx(wl_fixed_to_double(x));
 	W.py = lx(wl_fixed_to_double(y));
+	home_motion(W.h, W.px, W.py);
 }
 static void p_button(void *d, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st)
 {
@@ -373,6 +374,7 @@ static void t_motion(void *d, struct wl_touch *t, uint32_t tm, int32_t id, wl_fi
 		return;
 	W.px = lx(wl_fixed_to_double(x));
 	W.py = lx(wl_fixed_to_double(y));
+	home_motion(W.h, W.px, W.py);
 }
 static void t_frame(void *d, struct wl_touch *t) {}
 static void t_cancel(void *d, struct wl_touch *t)
