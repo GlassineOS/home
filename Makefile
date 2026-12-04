@@ -121,12 +121,12 @@ $(O)/wl.o: src/wl.c src/*.h $(PROTO_H) $(INK_H) $(UI_DEP) | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) $(SCREEN_CFLAGS) -I$(O)/proto $(shell $(PKG_CONFIG) --cflags $(WL_PKGS)) -c -o $@ $<
 
 $(O)/glassine-home: src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) | $(O)
-	$(CC) $(CFLAGS) -I$(O)/proto -o $@ src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) \
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -I$(O)/proto -o $@ src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) \
 	    $(CORE_OBJ) $(SANDBOX_OBJ) $(SCREEN_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
 
 # the same program for the sway scripts: it trusts modules of the user running it
 $(O)/glassine-home-test: src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) | $(O)
-	$(CC) $(CFLAGS) -DGH_TEST_HOOKS -I$(O)/proto -o $@ src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) \
+	$(CC) $(CFLAGS) $(SCREEN_CFLAGS) -DGH_TEST_HOOKS -I$(O)/proto -o $@ src/cli/home.c $(O)/wl.o $(PROTO_C) $(INK_C) $(SCREEN_OBJ) \
 	    $(CORE_OBJ) $(SANDBOX_OBJ) $(SCREEN_LIBS) $(shell $(PKG_CONFIG) --libs $(WL_PKGS)) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
 
 $(O)/test_home: test/test_home.c $(MOD_SO) $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_OBJ) test/t.h | $(O)
