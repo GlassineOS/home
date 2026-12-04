@@ -708,8 +708,8 @@ static void boards(struct zygote *z, const char *voice, bool landscape)
 		for (int i = 0; i < h.nregions; i++)
 			if (h.regions[i].kind == R_CARD) {
 				const struct rect *r = &h.regions[i].r;
-				CHECK(r->x >= pr.x - 0.5 && r->y >= pr.y - 0.5 && r->x + r->w <= pr.x + pr.w + 0.5 &&
-				      r->y + r->h <= pr.y + pr.h + 0.5);
+				CHECK(r->x >= pr.x - 1e-6 && r->y >= pr.y - 1e-6 && r->x + r->w <= pr.x + pr.w + 1e-6 &&
+				      r->y + r->h <= pr.y + pr.h + 1e-6);
 				n++;
 			}
 		CHECK(n >= 2);
@@ -2012,8 +2012,8 @@ static void check_pages_fit(struct home *h)
 					int ci = conf_find(&h->conf, (const char *)((const UiFlexNode *)g.p[i].n)->item);
 					arrange_card_sizes(h, ci, up, pr.w, &sz);
 					CHECK(g.p[i].w >= sz.min_w - 1 && g.p[i].h >= sz.min_h - 1);
-					bool in = g.p[i].x >= 0 && g.p[i].y >= 0 && g.p[i].x + g.p[i].w <= pr.w + 2 && g.p[i].y + g.p[i].h <= pr.h + 2;
-					CHECK(in); /* the library rounds each place's start and size apart: a px or two over */
+					bool in = g.p[i].x >= 0 && g.p[i].y >= 0 && g.p[i].x + g.p[i].w <= pr.w + 1e-6 && g.p[i].y + g.p[i].h <= pr.h + 1e-6;
+					CHECK(in); /* a place never leaves its page */
 				}
 				ui_flex_node_free(t);
 			}
@@ -2646,9 +2646,8 @@ static void sizes(struct zygote *z)
 				for (int i = 0; i < h.nregions && !h.page_short; i++) /* short: every widget at its least, clipped */
 					if (h.regions[i].kind == R_CARD) {
 						const struct rect *c = &h.regions[i].r;
-						/* the library rounds a place's start and size apart: a px or two over */
-						CHECK(c->x >= pr.x - 2 && c->y >= pr.y - 2 && c->x + c->w <= pr.x + pr.w + 2 &&
-						      c->y + c->h <= pr.y + pr.h + 2);
+						CHECK(c->x >= pr.x - 1e-6 && c->y >= pr.y - 1e-6 && c->x + c->w <= pr.x + pr.w + 1e-6 &&
+						      c->y + c->h <= pr.y + pr.h + 1e-6);
 					}
 				CHECK(fabs(h.mm_per_px - F / density) < 1e-9);
 				CHECK(home_touch_min(&h) * h.mm_per_px >= UI_TAP_MM - 1e-9);

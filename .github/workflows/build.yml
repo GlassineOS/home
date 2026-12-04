@@ -10,6 +10,9 @@ jobs:
         # the device is aarch64: the sandbox's syscall filter differs per architecture
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
+    env:
+      # GlassineOS/ui#92 (no placed rectangle past its parent): drop this line once it is merged
+      GLASSINE_UI_REF: flex-round-edges
     steps:
       - uses: actions/checkout@v7
       # GlassineOS/ui (the voices and the drawing) is cloned by test/ui.sh at GLASSINE_UI_REF (main).
