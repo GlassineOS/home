@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Favourite apps: one of Home's own widgets, a module (module.so, drawn natively). The manifest is
+# data, as a script widget's; sizes is unused for modules (their height is rows, in the layout file).
+name = "Favourite apps"
+icon = "star"
+description = "Your favourites, in your order"
+sizes = ["wide"]
+order = 10
+rows = 2

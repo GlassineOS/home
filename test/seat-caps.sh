@@ -8,7 +8,7 @@
 # Without sway or wlrctl: skipped.
 set -eu
 top=$(pwd)
-home="$top/out/glassine-home"
+home="$top/out/glassine-home-test"
 if ! command -v sway >/dev/null || ! command -v wlrctl >/dev/null; then
 	echo "seat-caps.sh: skipped (no sway or wlrctl)"
 	exit 0
@@ -39,7 +39,7 @@ ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock >/dev/null 2>&1 || { echo "seat-caps.sh: s
 WAYLAND_DISPLAY=$(cd "$XDG_RUNTIME_DIR" && ls wayland-* | grep -v lock | head -1)
 export WAYLAND_DISPLAY
 
-GLASSINE_HOME_WIDGETS="$top/widgets" GLASSINE_HOME_NATIVE="$top/native" GLASSINE_HOME_SYSTEM_WIDGETS="$t/none" \
+GLASSINE_HOME_WIDGETS="$top/widgets" GLASSINE_HOME_MODULES="$top/out/modules" GLASSINE_HOME_SYSTEM_WIDGETS="$t/none" \
 	GLASSINE_HOME_LAUNCH=true GLASSINE_HOME_HIDE=true GLASSINE_HOME_EINK_CONF="$t/none" \
 	WAYLAND_DEBUG=1 "$home" >"$t/home.log" 2>&1 &
 home_pid=$!

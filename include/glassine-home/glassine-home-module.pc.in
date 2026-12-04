@@ -1,0 +1,8 @@
+prefix=@PREFIX@
+includedir=${prefix}/include
+
+Name: glassine-home-module
+Description: The widget module interface of glassine-home
+Version: @VERSION@
+Requires: glassine-ui
+Cflags: -I${includedir}/glassine-home

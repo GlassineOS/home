@@ -53,7 +53,7 @@ keeping the file's favourites.
 | Key | Type | |
 |---|---|---|
 | `uuid` | string | The instance's id: a version 4 UUID, 36 characters, lowercase hex. Unique in the file; it stays the same when the widget moves, changes size or settings. |
-| `widget` | string | `SOURCE/ID`. SOURCE is `builtin` (ships with Home), `system` (brought by an app), `user` (the user's own) or `home` (Home's app widgets: `home/favourites`, `home/all-apps`, `home/app-category`). ID is a widget id, `[a-z0-9][a-z0-9._-]*`, at most 64 bytes (`docs/widgets.md`). |
+| `widget` | string | `SOURCE/ID`. SOURCE is `builtin` (ships with Home), `system` (brought by an app), `user` (the user's own), `home` (Home's own widget modules: `home/favourites`, `home/all-apps`, `home/app-category`) or `module` (a module brought by a package, `docs/modules.md`). ID is a widget id, `[a-z0-9][a-z0-9._-]*`, at most 64 bytes (`docs/widgets.md`). |
 | `size` | string or integer | `"half"` or `"wide"`, or `1`, `2`, `3` or `5` (rows). Home writes `"half"`/`"wide"` for a widget with a script and rows for an app widget; the reader accepts any of the four kinds for any widget (it doesn't check them against the widget). |
 | `props` | inline table | Optional. The settings the user changed: strings, integers, floats, booleans; nothing nested. A key the widget doesn't declare, or of another type than its default, is kept in the file but not used. |
 
