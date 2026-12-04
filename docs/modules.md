@@ -38,12 +38,13 @@ text-size and density state is process-wide, and a second copy would draw differ
 
 ## Manifest
 
-`widget.toml` as in `docs/widgets.md` (name, icon, description, `sizes`, `reads`, `refresh`, `props`; `sizes`
-is unused, the height is in rows), plus keys only a module's manifest may have:
+`widget.toml` as in `docs/widgets.md` (name, icon, description, the size keys, `reads`, `refresh`, `props`),
+plus keys only a module's manifest may have. A module's size defaults differ: `min_width` 150, `min_height`
+152, `preferred_width` 420 and `grow` true (an app widget takes the height a page has to spare); its
+preferred height comes from the module (`preferred`, below), else `preferred_height`.
 
 | key | meaning |
 |---|---|
-| `rows` | the height of a new card: 1, 2, 3 or 5 (default 2) |
 | `multiple` | may be added more than once (default false: the gallery's Add becomes a check) |
 | `order` | where the gallery lists it, small first, then by ref (default 100) |
 
@@ -53,7 +54,7 @@ A script widget's manifest with these keys is refused (widget format 1 is unchan
 ## The interface
 
 `include/glassine-home/module.h`. The module exports `ghm_module_entry()`, which returns a `struct
-ghm_module` with `abi_major` (Home refuses any other than 1), `abi_minor`, `size` and the calls. A newer
+ghm_module` with `abi_major` (Home refuses any other than 1), `abi_minor` (1 now: `preferred`), `size` and the calls. A newer
 minor only adds fields at the end of the structs; `size` says what is there. All calls happen on Home's
 main thread.
 
@@ -65,6 +66,7 @@ main thread.
 | `tap(inst, x, y)` | required. A tap or Enter on an area reported by `draw`, given by its centre. Answers an action |
 | `hold(inst, x, y)` | optional. A hold on an area reported with `GHM_HIT_HOLD` |
 | `settings_changed(inst)` | optional. The card's settings changed |
+| `preferred(inst, body_w, body_h)` | optional (ABI 1.1). The height of the body that shows everything at `body_w` wide; Home adds the header and sizes the card by it. Without it the manifest's `preferred_height` is used |
 | `wake(inst, trigger)` | optional. 0: Home appeared, 1: a listed file changed, 2: the interval passed |
 | `files(inst, paths, max)` | optional. Absolute paths that should wake it; needs `refresh = { on_change = true }` and a `reads` entry |
 | `title(inst, buf, len)` | optional. The card's title instead of the manifest's name |

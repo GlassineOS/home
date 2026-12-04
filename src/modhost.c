@@ -156,6 +156,13 @@ bool card_module_title(const struct card *c, char *buf, size_t len)
 	return c->inst && c->mod && c->mod->api->title && c->mod->api->title(c->inst, buf, len);
 }
 
+bool card_module_preferred(const struct card *c, double body_w, double *body_h)
+{
+	const struct ghm_module *api = c->mod ? c->mod->api : NULL;
+	return c->inst && api && api->size >= offsetof(struct ghm_module, preferred) + sizeof api->preferred &&
+	       api->preferred && api->preferred(c->inst, body_w, body_h);
+}
+
 struct init_ud { struct value *props; };
 
 static void initial_set(void *ud, const char *key, const char *value)

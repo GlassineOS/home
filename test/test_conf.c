@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../src/conf.h"
-#include "../src/pack.h"
 #include "t.h"
 
 #include <stdlib.h>
@@ -46,12 +45,13 @@ int main(void)
 	struct value *p = v_map();
 	v_map_set(p, "category", v_str("Games \"retro\""));
 	v_map_set(p, "scale", v_float(1.5));
-	CHECK_INT(conf_add(&c, "builtin/reading", SIZE_WIDE, NULL), 0);
-	CHECK_INT(conf_add(&c, "home/app-category", 2, p), 1);
-	CHECK_INT(conf_add(&c, "user/clock", SIZE_HALF, NULL), 2);
-	CHECK_INT(conf_add(&c, "elsewhere/x", SIZE_HALF, NULL), -1);
-	CHECK_INT(conf_add(&c, "user/../x", SIZE_HALF, NULL), -1);
-	CHECK_INT(conf_add(&c, "user/x", 4, NULL), -1);
+	CHECK_INT(conf_add(&c, "builtin/reading", NULL), 0);
+	CHECK_INT(conf_add(&c, "home/app-category", p), 1);
+	CHECK_INT(conf_add(&c, "user/clock", NULL), 2);
+	CHECK_INT(conf_add(&c, "elsewhere/x", NULL), -1);
+	CHECK_INT(conf_add(&c, "user/../x", NULL), -1);
+	CHECK_INT(c.npages, 1);
+	CHECK_INT(ln_items(c.pages[0]), 3);
 	CHECK(strcmp(c.w[0].uuid, c.w[1].uuid) != 0);
 	CHECK(c.w[0].uuid[14] == '4');
 	c.favourites = malloc(sizeof *c.favourites);
@@ -70,10 +70,12 @@ int main(void)
 	for (size_t i = 0; i < 3 && i < d.n; i++) {
 		CHECK_STR(d.w[i].uuid, c.w[i].uuid);
 		CHECK_STR(d.w[i].widget, c.w[i].widget);
-		CHECK_INT(d.w[i].size, c.w[i].size);
 		CHECK(v_equal(d.w[i].props, c.w[i].props));
 	}
 	CHECK_INT(d.nfav, 1);
+	CHECK_INT(d.npages, 1);
+	CHECK(d.npages == 1 && ln_equal(d.pages[0], c.pages[0]));
+	CHECK(conf_widgets_equal(&c, &d));
 	/* the same layout writes the same bytes */
 	char first[8192];
 	snprintf(first, sizeof first, "%s", read_file(path));
@@ -87,16 +89,21 @@ int main(void)
 	system("mkdir -p out/conf-test/fresh");
 	CHECK(conf_save(fresh, &c, err, sizeof err));
 
-	/* arranging: move, remove, page swap by permutation */
-	CHECK(conf_move(&c, 2, 0));
-	CHECK_STR(c.w[0].widget, "user/clock");
-	CHECK_STR(c.w[1].widget, "builtin/reading");
-	size_t order[] = { 2, 0, 1 };
-	CHECK(conf_reorder(&c, order));
-	CHECK_STR(c.w[0].widget, "home/app-category");
+	/* removing a widget takes its item out of its page; a page left empty closes */
 	CHECK(conf_remove(&c, 0));
 	CHECK_INT(c.n, 2);
+	CHECK_INT(ln_items(c.pages[0]), 2);
 	CHECK_INT(conf_find(&c, c.w[1].uuid), 1);
+	CHECK(conf_remove(&c, 0));
+	CHECK(conf_remove(&c, 0));
+	CHECK_INT(c.npages, 0);
+	CHECK_INT(conf_add(&c, "builtin/reading", NULL), 0);
+	CHECK_INT(c.npages, 1);
+	/* a root holds LAYOUT_KIDS children: the next widget starts a new page */
+	for (int k = 0; k < LAYOUT_ITEMS; k++)
+		conf_add(&c, "user/x", NULL);
+	CHECK(c.npages >= 2);
+	CHECK(ln_items(c.pages[0]) == LAYOUT_KIDS);
 	conf_free(&c);
 
 	/* a broken file is left where it is (FR-043): nothing loads, nothing is renamed or overwritten */
@@ -115,11 +122,11 @@ int main(void)
 	conf_free(&c);
 
 	/* a newer version is left alone and never overwritten */
-	write_file("version = 2\nwhatever = true\n");
+	write_file("version = 3\nwhatever = true\n");
 	CHECK(!conf_load(path, &c, err, sizeof err));
 	CHECK(c.read_only);
 	CHECK(!conf_save(path, &c, err, sizeof err));
-	CHECK_STR(read_file(path), "version = 2\nwhatever = true\n");
+	CHECK_STR(read_file(path), "version = 3\nwhatever = true\n");
 	conf_free(&c);
 
 	/* conf_read has no side effects: a broken file stays where it is */
@@ -132,7 +139,7 @@ int main(void)
 	CHECK(access(path, F_OK) == 0);
 	free(text);
 	conf_free(&c);
-	write_file("version = 3\n");
+	write_file("version = 4\n");
 	free(conf_read(path, &len, &st, &c, err, sizeof err));
 	CHECK_INT(st, CONF_NEWER);
 	conf_free(&c);
@@ -146,14 +153,15 @@ int main(void)
 	free(text);
 
 	/* the format Home writes parses back to the same layout */
-	CHECK_INT(conf_add(&c, "home/app-category", 2, NULL), 0);
+	CHECK_INT(conf_add(&c, "home/app-category", NULL), 0);
 	text = conf_format(&c, &len, err, sizeof err);
 	CHECK(text != NULL);
 	struct home_conf e;
 	CHECK(text && conf_parse(text, len, &e, err, sizeof err));
 	CHECK(conf_favourites_equal(&c, &e));
 	CHECK(conf_widgets_equal(&c, &e));
-	e.w[0].size = 3;
+	ln_free(e.pages[0]);
+	e.pages[0] = ln_item(e.w[0].uuid, 3, false);
 	CHECK(!conf_widgets_equal(&c, &e));
 	free(e.favourites[1]);
 	e.nfav = 1;
@@ -162,7 +170,7 @@ int main(void)
 	CHECK_INT(c.nfav, 1);
 	CHECK_INT(e.nfav, 0);
 	conf_take_widgets(&c, &e);
-	CHECK_INT(c.w[0].size, 3);
+	CHECK(c.npages == 1 && c.pages[0]->weight == 3);
 	CHECK_INT(e.n, 0);
 	conf_free(&e);
 	free(text);
@@ -216,6 +224,59 @@ int main(void)
 	CHECK(c.has_widgets && c.n == 0 && c.nfav == 1);
 	conf_free(&c);
 	free(text);
+
+	/* a version 1 file: its pages (packed rows, two halves side by side) become trees, once */
+	{
+		const char *u[5] = { "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
+				     "00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004",
+				     "00000000-0000-4000-8000-000000000005" };
+		const char *kinds[5] = { "\"wide\"", "\"half\"", "\"half\"", "2", "3" };
+		const char *ws[5] = { "builtin/reading", "user/a", "user/b", "home/favourites", "home/all-apps" };
+		char v1[4096] = "version = 1\nfavourites = [\"x\"]\n";
+		for (int k = 0; k < 5; k++) {
+			char one[256];
+			snprintf(one, sizeof one, "[[widget]]\nuuid = \"%s\"\nwidget = \"%s\"\nsize = %s\n", u[k], ws[k], kinds[k]);
+			strcat(v1, one);
+		}
+		write_file(v1);
+		CHECK(conf_load(path, &c, err, sizeof err));
+		CHECK(c.converted);
+		CHECK_INT(c.n, 5);
+		CHECK_INT(c.nfav, 1);
+		CHECK(c.npages >= 1);
+		int items = 0;
+		for (size_t k = 0; k < c.npages; k++)
+			items += ln_items(c.pages[k]);
+		CHECK_INT(items, 5); /* every widget is on exactly one page */
+		/* the two halves share a row */
+		struct lnode *a = NULL;
+		for (size_t k = 0; k < c.npages && !a; k++)
+			a = ln_find(c.pages[k], u[1]);
+		CHECK(a != NULL);
+		/* written as version 2, it reads back the same and is no longer converted */
+		size_t len;
+		char *text = conf_format(&c, &len, err, sizeof err);
+		CHECK(text && strstr(text, "version = 2") && strstr(text, "[[page]]") && !strstr(text, "size ="));
+		struct home_conf r;
+		CHECK(text && conf_parse(text, len, &r, err, sizeof err));
+		CHECK(!r.converted);
+		CHECK(conf_widgets_equal(&c, &r));
+		/* and again: the same bytes */
+		size_t len2;
+		char *text2 = conf_format(&r, &len2, err, sizeof err);
+		CHECK(text2 && len2 == len && !memcmp(text, text2, len));
+		conf_free(&r);
+		free(text);
+		free(text2);
+		conf_free(&c);
+	}
+
+	/* a version 2 file with a broken tree (an unknown kid, a widget on two pages) is refused */
+	write_file("version = 2\n[[widget]]\nuuid = \"00000000-0000-4000-8000-000000000001\"\nwidget = \"user/a\"\n"
+		   "[[node]]\nid = \"n1\"\nkind = \"col\"\nkids = [\"00000000-0000-4000-8000-000000000009\"]\n[[page]]\nroot = \"n1\"\n");
+	CHECK(!conf_load(path, &c, err, sizeof err));
+	CHECK(c.read_only);
+	conf_free(&c);
 
 	/* duplicate instance ids are refused */
 	write_file("version = 1\n[[widget]]\nuuid = \"00000000-0000-4000-8000-000000000000\"\nwidget = \"builtin/reading\"\nsize = \"wide\"\n"

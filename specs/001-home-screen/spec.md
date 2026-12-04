@@ -210,7 +210,7 @@ later with one partial refresh of that rectangle only; nothing else moves.
   A file with a newer `version` than the writer knows is not written. Nothing writes the file while Arrange is
   open except an outside writer's own change of favourites being merged. Home watches the file and reloads on an
   outside change, keeping the page and Arrange: a removed widget disappears, a changed favourites list redraws
-  only the Favourite apps card. A file from outside that Home can't read leaves Home as it was and is not
+  the Favourite apps card (and the cards its new height moves). A file from outside that Home can't read leaves Home as it was and is not
   overwritten; Home logs it.
 
 **Widget modules**
@@ -284,7 +284,7 @@ Device-neutral (the layout follows the screen's logical size). No device risk.
   favourites meanwhile), Done off while it doesn't fit; one commit per action, damage only where the screen
   changed.
 - Host: the layout file shared: an outside change of favourites (with the lock held and without) reloads and
-  redraws only the Favourite apps card; Home's write waits for the lock and is tried again when it can't have it
+  redraws the Favourite apps card (and the cards its new height moves); Home's write waits for the lock and is tried again when it can't have it
   or fails; a broken or newer file, at start or from outside, is neither loaded nor overwritten (and never renamed).
 - Host: book covers: a cover already in the shared cache is used without running anything; a miss runs the
   installed thumbnailer for the file's type and the cover appears in its slot after one partial refresh of that

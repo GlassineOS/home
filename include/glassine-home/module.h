@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * glassine-home widget module interface, version 1 (spec 001 FR-060 to FR-068,
+ * glassine-home widget module interface, version 1.1 (spec 001 FR-060 to FR-068,
  * docs/modules.md).
  *
  * A module is a shared object installed in Home's system module folder, with a data
@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 #define GHM_ABI_MAJOR 1
-#define GHM_ABI_MINOR 0
+#define GHM_ABI_MINOR 1
 
 struct ghm_rect { double x, y, w, h; };
 
@@ -116,6 +116,13 @@ struct ghm_module {
 	bool (*title)(void *inst, char *buf, size_t len);
 	/* settings of a new card, before it has an instance (set once per setting) */
 	void (*initial_settings)(const struct ghm_host *host, ghm_set_fn set, void *ud);
+	/*
+	 * Minor 1 (check `size`): the height the module's body prefers, in design px, for a body
+	 * body_w wide (the card's header and padding are Home's). Home asks while it lays a page
+	 * out; false or no such call: the manifest's preferred_height. Home never gives the card
+	 * less than its manifest's min_height.
+	 */
+	bool (*preferred)(void *inst, double body_w, double *body_h);
 };
 
 #define GHM_ENTRY_SYMBOL "ghm_module_entry"

@@ -1,6 +1,6 @@
 # GlassineOS/home
 
-`glassine-home`, the Home screen: pages of widgets on a fixed grid. Apps are one kind of widget; anyone
+`glassine-home`, the Home screen: pages of widgets, each one a tree of rows and columns that share the screen between them. Apps are one kind of widget; anyone
 can write more. A widget only describes what to show, from seven primitives; Home draws it in the
 current voice and decides when it runs, so a widget can't animate, flash the panel or keep the CPU
 awake. Widget scripts are Lua 5.4, sandboxed; a widget's manifest is a data file beside its script.
@@ -10,9 +10,9 @@ current screen (`GlassineOS/shell`), so another app can take its place.
 
 **Status:** implemented with host tests (`make check`), not yet run on a device: the widget runtime
 (the sandbox, the manifest, the description format, refresh scheduling, the layout file), page
-packing, the built-in Continue reading widget, and the screen itself, `glassine-home`: a Wayland app
+layout (GlassineOS/ui's fluid layout), the built-in Continue reading widget, and the screen itself, `glassine-home`: a Wayland app
 (app_id `glassine-home`) drawn with `GlassineOS/ui`, with the app widgets, the widgets' cards and
-image slots, Arrange, the Add widget gallery and widget settings. Writing a widget: `docs/widgets.md`.
+image slots, Arrange (the shared arranging of GlassineOS/ui, applied on Done), the Add widget gallery and widget settings. Writing a widget: `docs/widgets.md`.
 
 GlassineOS is a hobby project, written largely with AI coding agents and not reviewed by subsystem
 experts.
@@ -21,7 +21,7 @@ experts.
 
 Needs a C11 compiler, Lua 5.4 (`lua5.4-dev`), `pkgconf` and the Linux UAPI headers
 (`linux-headers`) for the runtime; cairo, pango, librsvg, glib and gdk-pixbuf plus `GlassineOS/ui`
-for the drawing; `wayland-dev`, `wayland-protocols` and `libxkbcommon-dev` for the program. CI builds
+for the drawing (`glassine-ui` 1.6 or later, with `glassine-ui-flex.h`); `wayland-dev`, `wayland-protocols` and `libxkbcommon-dev` for the program. CI builds
 in `alpine:3.24` (the apk list is in `.github/workflows/build.yml`).
 
 `GlassineOS/ui` is found as `test/ui.sh` says: `$GLASSINE_UI`, else `../ui`, else a clone at
@@ -54,8 +54,9 @@ on the first commit after the tap.
   can be replaced through the environment (`src/cli/home.c` lists it).
 - The size of the interface (GlassineOS/shell spec 012): a design px is a logical px, so the window
   is its configured size in design px, drawn at the factor the compositor gives the surface
-  (`wp_fractional_scale_v1` with `wp_viewporter`, else the output's whole scale). The grid fills the
-  window: more rows and lanes in a larger one, the design's at its own size. Text follows
+  (`wp_fractional_scale_v1` with `wp_viewporter`, else the output's whole scale). A page is the
+  window's width and the height between header and foot: a larger interface gives the same
+  widgets less room (a page that no longer fits says so), a smaller one more. Text follows
   `~/.config/glassine/text-size`; the minimums (7 mm tap targets, 2.0/2.8 mm text) use the density of
   the output Home is on, from the session's `$XDG_RUNTIME_DIR/glassine/output-scale` or the size the
   output reports. Both files are watched.

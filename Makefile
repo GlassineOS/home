@@ -16,20 +16,20 @@ CFLAGS ?= -O2 -g
 CFLAGS += -Iinclude -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -Werror=implicit-function-declaration
 LDLIBS += -lm -ldl
 PREFIX ?= /usr
-MODULE_ABI := 1.0
+MODULE_ABI := 1.1
 DESTDIR ?=
 
 O := out
-CORE := value toml pack manifest desc broker sched conf catalog places
+CORE := value toml manifest desc broker sched conf catalog places
 CORE_OBJ := $(CORE:%=$(O)/%.o)
 # the sandbox; tests link a build of the child with test-only payloads
 SANDBOX := zygote seccomp run
 SANDBOX_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child.o
 SANDBOX_TEST_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child-hooks.o
-TESTS := value pack manifest desc sched conf catalog places sandbox module
+TESTS := value manifest desc sched conf catalog places sandbox module
 
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
-SCREEN := apps core scene images frames modreg modhost
+SCREEN := apps core scene arrange images frames modreg modhost
 SCREEN_OBJ := $(SCREEN:%=$(O)/%.o)
 # book covers from the system's thumbnailers (src/thumb.c): confinement in seccomp.o, PNG checks with cairo
 SCREEN_OBJ += $(O)/thumb.o

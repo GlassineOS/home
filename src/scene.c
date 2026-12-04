@@ -20,34 +20,14 @@
 #define PAD_BOTTOM 14
 #define HEAD_H 52
 #define GAP 10
-#define EDIT_X 46
-#define EDIT_Y 8
-
-/*
- * The design's screens, 702 x 884 and 936 x 702: their grids are pack_grid's. A larger
- * window has as many rows and lanes as fit with cells no smaller than CELL_FIT of the
- * design's; CHROME_H is the design's height above and below the grid (header, rule, hint).
- */
-#define CHROME_H 128
-#define CELL_FIT 0.9
 #define TEXT_LH 1.3 /* a line's height over its font size, for boxes that grow with their text */
 
 static UiGc G;
 static struct home *H;
 static ui_col INK, SUB, PAPER;
 static double TAP; /* the least size of a tap target, design px (0: unknown) */
-
-struct grid scene_grid(int W, int Hh)
-{
-	enum orient o = W > Hh ? ORIENT_LANDSCAPE : ORIENT_PORTRAIT;
-	struct grid b = pack_grid(o);
-	double dw = o == ORIENT_LANDSCAPE ? 936 : 702, dh = o == ORIENT_LANDSCAPE ? 702 : 884;
-	double lane = (dw - 2 * PAD_X - (b.lanes - 1) * GAP) / b.lanes;
-	double row = (dh - CHROME_H - (b.rows - 1) * GAP) / b.rows;
-	int lanes = (int)floor((W - 2 * PAD_X + GAP) / (CELL_FIT * lane + GAP));
-	int rows = (int)floor((Hh - CHROME_H + GAP) / (CELL_FIT * row + GAP));
-	return pack_grid_fit(o, lanes, rows);
-}
+static UiGc LG;    /* the same canvas for the layout pass of the library's chrome: it reports targets, draws nothing */
+static UiFlexLook LK;
 
 /* ---- small helpers ------------------------------------------------------------- */
 
@@ -248,39 +228,116 @@ void home_status(const struct home *h, char *title, size_t tlen, char *sub, size
 		snprintf(sub, slen, "%s", hm);
 }
 
+/* ---- the library's chrome: its targets in a layout pass, then its drawing ---------------- */
+
+static void flex_hit(void *ud, double x, double y, double w, double h, int op, int arg)
+{
+	struct rect r = { x, y, w, h };
+	if (op == HO_ARRANGE)
+		hit_add(r, A_ARRANGE, -1, 0, NULL, true, btn_r());
+	else if (op == HO_PAGE && !H->edit)
+		hit_add(r, A_PAGE_GOTO, arg, 0, NULL, true, btn_r());
+	else
+		hit_add(r, A_FLEX, op, arg, NULL, true, btn_r());
+}
+
+static const UiFlexSink SINK = { flex_hit, NULL };
+
+/* the tap target of Home's rule (48 px, and the least tap size) on the library's controls */
+static double touch(void)
+{
+	return TAP > TOUCH_MIN ? TAP : TOUCH_MIN;
+}
+
+static void flex_setup(void)
+{
+	ui_flex_look(H->v, &LK);
+	LK.tag_pitch = LK.tag_h = LK.btn_h = touch();
+	LG = G;
+	LG.paint = 0;
+}
+
+/* a button of the library's: its target (layout pass), then its drawing; its width */
+static double fbtn(double x, double y, const char *label, const char *icon, int style, int op, int arg, int align)
+{
+	ui_flex_btn(&LG, &LK, x, y, label, icon, style, INK, PAPER, op, arg, align, &SINK);
+	return ui_flex_btn(&G, &LK, x, y, label, icon, style, INK, PAPER, op, arg, align, NULL);
+}
+
+/* the design's icons (home2.js IC), as the library draws icon paths */
+#define IC_APP "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 16.5h7 M16.5 13v7"
+#define IC_CHEV_L "M15 5l-7 7 7 7"
+#define IC_CHEV_R "M9 5l7 7-7 7"
+#define IC_SWAP_L "M20 12H5 M10 6l-6 6 6 6"
+#define IC_SWAP_R "M4 12h15 M14 6l6 6-6 6"
+#define IC_PLUS "M12 5v14 M5 12h14"
+#define IC_CHECK "M5 13l4 4 10-10"
+
+/* ---- the geometry of the page -------------------------------------------------------------- */
+
+static double header_h(void)
+{
+	const UiVoice *v = H->v;
+	UiFont df = fpx(&v->dateFont, 13);
+	return tap(grow(grow(HEAD_H, &v->headFont), &df));
+}
+
+/* below the page: the foot's row (marks, ‹ ›) and Arrange's bar */
+static double foot_h(void)
+{
+	return 8 + touch() + 4 + (touch() + 17);
+}
+
+struct rect scene_page_rect(const struct home *h, int W, int Hh)
+{
+	struct home *sv = H;
+	if (!H)
+		H = (struct home *)h;
+	ui_metrics_voice(h->v, h->mm_per_px, h->text);
+	double tp = ui_min_tap();
+	double save = TAP;
+	TAP = tp;
+	double top = PAD_TOP + header_h() + 8 + h->v->headRuleW + 12;
+	double bottom = foot_h();
+	TAP = save;
+	H = sv;
+	return (struct rect){ PAD_X, top, W - 2 * PAD_X, Hh - top - bottom };
+}
+
+double scene_card_chrome(const struct home *h, const struct card *c)
+{
+	struct home *sv = H;
+	if (!H)
+		H = (struct home *)h;
+	ui_metrics_voice(h->v, h->mm_per_px, h->text);
+	double save = TAP;
+	TAP = ui_min_tap();
+	bool tall = c->mod != NULL;
+	double hh = tall ? tap(grow(40, &h->v->lbl)) : grow(24, &h->v->lbl);
+	TAP = save;
+	H = sv;
+	return 16 + hh + 6;
+}
+
 static double paint_header(void)
 {
 	const UiVoice *v = H->v;
 	UiFont df = fpx(&v->dateFont, 13);
-	double hd = tap(grow(grow(HEAD_H, &v->headFont), &df)), tp = tap(44);
-	double cy = PAD_TOP + hd / 2.0, xr = H->W - PAD_X;
-	/* Arrange / Done */
-	struct rect b = sq(xr, cy, tap(48));
-	if (H->edit)
-		icon_button(b, "check", 24, v->selFg, true, A_DONE, -1, 0, true);
-	else
-		icon_button(b, "dashboard_customize", 24, INK, false, A_ARRANGE, -1, 0, true);
-	xr = b.x - 8;
-	/* the pager */
-	if (H->npages > 1) {
-		char lbl[32];
-		snprintf(lbl, sizeof lbl, "%d/%d", H->page + 1, H->npages);
-		double lw = ui_text_w(&G, &v->pageFont, lbl, NULL);
-		if (lw < 34)
-			lw = 34;
-		struct rect nx = sq(xr, cy, tp);
-		icon_button(nx, "chevron_right", 24, INK, false, A_PAGE_NEXT, -1, 0, H->page + 1 < H->npages);
-		double lx = nx.x - 4 - lw;
-		double th = text_h(&v->pageFont);
-		ui_text(&G, &v->pageFont, lbl, lx + lw / 2, cy - th / 2, 1, 0, INK, NULL);
-		struct rect pv = sq(lx - 4, cy, tp);
-		icon_button(pv, "chevron_left", 24, INK, false, A_PAGE_PREV, -1, 0, H->page > 0);
-		xr = pv.x - 8;
+	double hd = header_h(), cy = PAD_TOP + hd / 2.0, xr = H->W - PAD_X;
+	double by = cy - touch() / 2;
+	struct arrange *ar = H->arr;
+	if (ar) {
+		/* Done applies, Cancel asks first when something changed (FR-031); Done is off while it doesn't fit */
+		xr -= fbtn(xr, by, "Done", IC_CHECK, ar->bad_page >= 0 ? 2 : 1, HO_DONE, 0, 2) + 8;
+		xr -= fbtn(xr, by, "Cancel", NULL, 3, HO_CANCEL, 0, 2) + 12;
+	} else {
+		xr -= fbtn(xr, by, "Arrange", IC_APP, 0, HO_ARRANGE, 0, 2) + 12;
 	}
-	char title[96], sub[128];
-	if (H->edit) {
+	char title[96], sub[160];
+	if (ar) {
 		snprintf(title, sizeof title, "Arrange Home");
-		snprintf(sub, sizeof sub, "Swap on any shared edge · tap a page at the side to turn to it");
+		snprintf(sub, sizeof sub, "Page %d of %zu \xc2\xb7 tap a widget to select it \xc2\xb7 drag it or its edge", H->page + 1,
+			 ar->npages);
 	} else {
 		home_status(H, title, sizeof title, sub, sizeof sub);
 	}
@@ -291,32 +348,6 @@ static double paint_header(void)
 	ui_hline(&G, PAD_X, ry, H->W - 2 * PAD_X, v->headRuleW, v->headRuleC, 0);
 	region_add((struct rect){ 0, 0, H->W, ry + v->headRuleW }, R_HEADER, -1);
 	return ry + v->headRuleW;
-}
-
-/* ---- layout of a page -------------------------------------------------------------- */
-
-struct grid_geo { double gx, gy, gw, gh, cw, rh; int C, R; };
-
-static struct grid_geo geo(double top, double bottom, bool edit, double xoff)
-{
-	struct grid g = H->grid;
-	struct grid_geo o;
-	o.C = 4 * g.lanes;
-	o.R = g.rows;
-	o.gx = PAD_X + (edit ? EDIT_X : 0) + xoff;
-	o.gw = H->W - 2 * PAD_X - (edit ? 2 * EDIT_X : 0);
-	o.gy = top + (edit ? EDIT_Y : 0);
-	o.gh = bottom - top - (edit ? 2 * EDIT_Y : 0);
-	o.cw = (o.gw - (o.C - 1) * GAP) / o.C;
-	o.rh = (o.gh - (o.R - 1) * GAP) / o.R;
-	return o;
-}
-
-static struct rect cell_rect(const struct grid_geo *g, const struct pack_pos *p)
-{
-	int x0 = p->lane * 4 + p->col;
-	return (struct rect){ g->gx + x0 * (g->cw + GAP), g->gy + p->row * (g->rh + GAP),
-			      p->cols * g->cw + (p->cols - 1) * GAP, p->rows * g->rh + (p->rows - 1) * GAP };
 }
 
 /* ---- image slots ----------------------------------------------------------------------- */
@@ -654,35 +685,19 @@ static void paint_card(int ci, struct rect r)
 	const UiVoice *v = H->v;
 	struct card *c = &H->cards[ci];
 	region_add(r, R_CARD, ci);
-	UiBox box = { .bg = v->card.bg ? v->card.bg : PAPER, .bw = H->edit ? 2 : 1.5, .bc = INK, .dashed = H->edit };
+	UiBox box = { .bg = v->card.bg ? v->card.bg : PAPER, .bw = 1.5, .bc = INK };
 	for (int i = 0; i < 4; i++)
 		box.r[i] = (float)btn_r();
 	ui_box(&G, r.x, r.y, r.w, r.h, &box);
 	struct rect in = { r.x + 12, r.y + 8, r.w - 24, r.h - 16 };
 	char nb[128];
 	const char *name = card_name(H, c, nb, sizeof nb);
-	/* the header row: icon, name, then the pager or Arrange's buttons */
-	bool tall = H->edit || c->mod;
-	double tc = tap(40); /* the header's controls: Arrange's buttons, an app widget's pager */
-	double hh = tall ? tap(grow(40, &v->lbl)) : grow(24, &v->lbl), cy = in.y + hh / 2, xr = in.x + in.w;
+	/* the header row: icon, name, then an app widget's pager. The same in Arrange (the page doesn't move). */
+	double tc = tap(40);
+	double hh = c->mod ? tap(grow(40, &v->lbl)) : grow(24, &v->lbl), cy = in.y + hh / 2, xr = in.x + in.w;
 	struct rect head = { in.x, in.y, in.w, hh };
-	if (H->edit) {
-		bool settings = card_has_settings(H, c);
-		bool sizes = c->mod || (c->m && c->m->nsizes > 1);
-		const char *size_icon = c->mod ? "height"
-			: H->conf.w[ci].size == SIZE_WIDE ? "close_fullscreen" : "open_in_full";
-		struct rect b = sq(xr, cy, tc);
-		ctl_button(b, "close", true, A_CTL_REMOVE, ci);
-		b.x -= tc + 6;
-		ctl_button(b, size_icon, sizes, A_CTL_SIZE, ci);
-		if (settings) {
-			b.x -= tc + 6;
-			ctl_button(b, "tune", true, A_CTL_SETTINGS, ci);
-		}
-		xr = b.x - 6;
-	} else if (c->mod) {
+	if (c->mod)
 		xr -= tc + 8 + 30 + 4 + tc + 6; /* room for the pager (painted with the apps) */
-	}
 	ui_icon_material(&G, card_icon(c), 18, in.x + 9, cy, INK);
 	double lh = text_h(&v->lbl);
 	ui_text(&G, &v->lbl, name, in.x + 24, cy - lh / 2, 0, xr - in.x - 24, v->lblC, NULL);
@@ -693,157 +708,180 @@ static void paint_card(int ci, struct rect r)
 		paint_script(c, ci, bodyr);
 }
 
-/* ---- Arrange: peeks, swaps, page swaps ----------------------------------------------- */
-
-static void paint_peek(int page, const struct pack_pos *pos, size_t n, double left, double top, double bottom,
-		       struct rect clip)
-{
-	struct grid_geo g = geo(top, bottom, true, 0);
-	g.gx = left;
-	cairo_save(G.cr);
-	cairo_rectangle(G.cr, clip.x, clip.y, clip.w, clip.h);
-	cairo_clip(G.cr);
-	ui_stroke_rrect(&G, g.gx - 7.5, g.gy - 7.5, g.gw + 15, g.gh + 15, 4, 1.5, SUB, 1);
-	for (size_t i = 0; i < n; i++) {
-		if (pos[i].page != page)
-			continue;
-		struct rect r = cell_rect(&g, &pos[i]);
-		ui_hatch(&G, r.x, r.y, r.w, r.h, btn_r(), 135, 1, 7, UI_RULE);
-		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r(), 1.5, SUB, 0);
-	}
-	cairo_restore(G.cr);
-	struct rect fr = { g.gx - 7.5, g.gy - 7.5, g.gw + 15, g.gh + 15 };
-	double x0 = fr.x > clip.x ? fr.x : clip.x, x1 = fr.x + fr.w < clip.x + clip.w ? fr.x + fr.w : clip.x + clip.w;
-	if (x1 - x0 >= 8) {
-		hit_add((struct rect){ x0, fr.y, x1 - x0, fr.h }, A_PEEK, page, 0, NULL, true, 4);
-	}
-}
-
-static void swap_button(double cx, double cy, bool vertical, int a, int b)
-{
-	double d = tap(44);
-	struct rect r = { cx - d / 2, cy - d / 2, d, d };
-	ui_rrect(&G, r.x - 3, r.y - 3, d + 6, d + 6, btn_r() + 3, PAPER);
-	ui_box(&G, r.x, r.y, r.w, r.h, &H->v->sel);
-	ui_icon_material(&G, vertical ? "swap_vert" : "swap_horiz", 24, cx, cy, H->v->selFg);
-	hit_add(r, A_SWAP, a, b, NULL, true, btn_r());
-}
-
-static void page_swap_button(double cx, double cy, int a, int b)
-{
-	double d = tap(44);
-	struct rect r = { cx - d / 2, cy - d / 2, d, d };
-	ui_rrect(&G, r.x - 3, r.y - 3, d + 6, d + 6, d / 2 + 3, PAPER);
-	ui_rrect(&G, r.x, r.y, d, d, d / 2, INK);
-	ui_rrect(&G, r.x + 2, r.y + 2, d - 4, d - 4, d / 2 - 2, PAPER);
-	ui_icon_material(&G, "sync_alt", 24, cx, cy, INK);
-	hit_add(r, A_PAGE_SWAP, a, b, NULL, true, d / 2);
-}
-
 /* ---- the page ------------------------------------------------------------------------ */
 
-static void paint_page(double top, double bottom)
+static const char *item_title(const void *item, void *ud)
 {
-	size_t n = H->conf.n;
-	int *sizes = malloc((n + 1) * sizeof *sizes);
-	struct pack_pos *pos = calloc(n + 1, sizeof *pos);
-	if (!sizes || !pos) {
-		free(sizes);
-		free(pos);
-		return;
-	}
-	for (size_t i = 0; i < n; i++)
-		sizes[i] = H->conf.w[i].size;
-	int real = pack(H->grid, sizes, n, pos);
-	int pages = real;
-	struct pack_pos add = { 0 };
-	if (H->edit) {
-		sizes[n] = SIZE_HALF;
-		struct pack_pos *p2 = calloc(n + 1, sizeof *p2);
-		if (p2) {
-			pages = pack(H->grid, sizes, n + 1, p2);
-			add = p2[n];
-			free(p2);
-		}
-	}
-	if (pages < 1)
-		pages = 1;
-	H->npages = pages;
-	if (H->page >= pages)
-		H->page = pages - 1;
-	region_add((struct rect){ 0, top - GAP, H->W, bottom - top + 2 * GAP }, R_PAGE, -1);
-	struct grid_geo g = geo(top, bottom, H->edit, 0);
-	if (H->edit) {
-		struct rect clip = { PAD_X, top, H->W - 2 * PAD_X, bottom - top };
-		if (H->page > 0)
-			paint_peek(H->page - 1, pos, n, PAD_X + 3 * EDIT_X - (H->W - 2 * PAD_X) - 18, top, bottom, clip);
-		if (H->page + 1 < pages)
-			paint_peek(H->page + 1, pos, n, H->W - PAD_X - EDIT_X + 18, top, bottom, clip);
-		ui_stroke_rrect(&G, g.gx - 7.5, g.gy - 7.5, g.gw + 15, g.gh + 15, 4, 1.5, INK, 0);
-	}
-	for (size_t i = 0; i < n; i++)
-		if (pos[i].page == H->page)
-			paint_card((int)i, cell_rect(&g, &pos[i]));
-	if (H->edit && add.page == H->page) {
-		struct rect r = cell_rect(&g, &add);
-		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r(), 2, INK, 1);
-		double lw = ui_text_w(&G, &H->v->titleFont, "Add widget", NULL), bw = 26 + 8 + lw;
-		ui_icon_material(&G, "add", 26, r.x + (r.w - bw) / 2 + 13, r.y + r.h / 2, INK);
-		ui_text(&G, &H->v->titleFont, "Add widget", r.x + (r.w - bw) / 2 + 34, r.y + (r.h - text_h(&H->v->titleFont)) / 2,
-			0, 0, INK, NULL);
-		hit_add(r, A_ADD_CARD, -1, 0, NULL, true, btn_r());
-	}
-	if (H->edit) {
-		/* swaps on shared edges, only where both still fit on this page */
-		for (size_t a = 0; a < n; a++)
-			for (size_t b = 0; b < n; b++) {
-				if (a == b || pos[a].page != H->page || pos[b].page != H->page)
-					continue;
-				int ax0 = pos[a].lane * 4 + pos[a].col, ax1 = ax0 + pos[a].cols, ay0 = pos[a].row, ay1 = ay0 + pos[a].rows;
-				int bx0 = pos[b].lane * 4 + pos[b].col, bx1 = bx0 + pos[b].cols, by0 = pos[b].row, by1 = by0 + pos[b].rows;
-				int oy0 = ay0 > by0 ? ay0 : by0, oy1 = ay1 < by1 ? ay1 : by1;
-				int ox0 = ax0 > bx0 ? ax0 : bx0, ox1 = ax1 < bx1 ? ax1 : bx1;
-				bool vedge = ax1 == bx0 && oy0 < oy1, hedge = ay1 == by0 && ox0 < ox1;
-				if ((!vedge && !hedge) || !pack_can_swap(H->grid, sizes, n, a, b))
-					continue;
-				if (vedge)
-					swap_button(g.gx + ax1 * (g.cw + GAP) - GAP / 2.0,
-						    (g.gy + oy0 * (g.rh + GAP) + g.gy + oy1 * (g.rh + GAP) - GAP) / 2, false, (int)a, (int)b);
-				if (hedge)
-					swap_button((g.gx + ox0 * (g.cw + GAP) + g.gx + ox1 * (g.cw + GAP) - GAP) / 2,
-						    g.gy + ay1 * (g.rh + GAP) - GAP / 2.0, true, (int)a, (int)b);
-			}
-		double my = (top + bottom) / 2;
-		if (H->page > 0 && H->page < real)
-			page_swap_button(PAD_X + EDIT_X - 9, my, H->page, H->page - 1);
-		if (H->page < real - 1)
-			page_swap_button(H->W - PAD_X - EDIT_X + 9, my, H->page, H->page + 1);
-	}
-	free(sizes);
-	free(pos);
+	static char nb[128];
+	int ci = conf_find(&H->conf, (const char *)((const UiFlexNode *)item)->item);
+	return ci >= 0 ? card_name(H, &H->cards[ci], nb, sizeof nb) : "Missing widget";
 }
 
-/* the page count (with Arrange's Add widget card), before the header shows it */
-static void count_pages(void)
+static UiFlexWords WORDS;
+
+static void words_setup(void)
 {
-	size_t n = H->conf.n;
-	int *sizes = malloc((n + 1) * sizeof *sizes);
-	struct pack_pos *pos = calloc(n + 1, sizeof *pos);
-	int pages = 1;
-	if (sizes && pos) {
-		for (size_t i = 0; i < n; i++)
-			sizes[i] = H->conf.w[i].size;
-		if (H->edit)
-			sizes[n++] = SIZE_HALF;
-		pages = pack(H->grid, sizes, n, pos);
+	WORDS = ui_flex_words_default;
+	WORDS.add = "Add widget";
+	WORDS.empty = "This page is empty: Add widget puts the first one here.";
+	WORDS.fit_sub = "Every widget keeps its smallest size, so this page can\xe2\x80\x99t be kept like this: remove a widget or put two side by side.";
+	
+	
+}
+
+/* the message that another page doesn't fit (the page shown says its own, FR-031) */
+static const char *other_notice(char *buf, size_t len)
+{
+	struct arrange *ar = H->arr;
+	if (ar->asking || ar->bad_page < 0 || ar->bad_here) {
+		if (ar->notice[0])
+			return ar->notice;
+		return NULL;
 	}
-	free(sizes);
-	free(pos);
-	H->npages = pages < 1 ? 1 : pages;
-	if (H->page >= H->npages)
-		H->page = H->npages - 1;
-	if (H->page < 0)
-		H->page = 0;
+	snprintf(buf, len, "Page %d doesn't fit: %s, its widgets need %.0f px more.", ar->bad_page + 1,
+		 ar->bad_turned ? (H->W > H->H ? "upright" : "turned") : (H->W > H->H ? "turned" : "upright"), ar->bad_deficit);
+	return buf;
+}
+
+/* the page's cards in browse or Arrange; returns the laid-out grid */
+static void paint_page(struct rect pr)
+{
+	struct arrange *ar = H->arr;
+	bool land = (H->W > H->H) ^ (ar && ar->a.turned);
+	UiFlexNode *tree = ar ? ar->plain.root : arrange_page_tree(H, H->page);
+	UiFlexGrid g;
+	memset(&g, 0, sizeof g);
+	if (tree)
+		arrange_solve(H, tree, pr.w, pr.h, land, &g);
+	H->page_short = g.short_;
+	region_add((struct rect){ 0, pr.y - GAP, H->W, pr.h + 2 * GAP }, R_PAGE, -1);
+	if (ar) {
+		ar->grid = g;
+		ar->ox = pr.x;
+		ar->oy = pr.y;
+		hit_add(pr, A_FLEX, UI_FLEX_SELECT, -1, NULL, false, 0); /* a tap on no widget selects none */
+		for (int i = 0; i < g.n; i++)
+			hit_add((struct rect){ pr.x + g.p[i].x, pr.y + g.p[i].y, g.p[i].w, g.p[i].h }, A_FLEX, UI_FLEX_SELECT, i, NULL,
+				true, btn_r());
+	}
+	cairo_save(G.cr);
+	cairo_rectangle(G.cr, pr.x - 2, pr.y - 2, pr.w + 4, pr.h + 4);
+	cairo_clip(G.cr);
+	for (int i = 0; i < g.n; i++) {
+		const char *u = (const char *)((const UiFlexNode *)g.p[i].n)->item;
+		int ci = conf_find(&H->conf, u);
+		if (ci >= 0)
+			paint_card(ci, (struct rect){ pr.x + g.p[i].x, pr.y + g.p[i].y, g.p[i].w, g.p[i].h });
+	}
+	cairo_restore(G.cr);
+	if (ar) {
+		/* the selection, its tag, the drop marker, the empty page and the message that it doesn't fit */
+		ui_flex_marks(&LG, &LK, &WORDS, &ar->a, &g, pr.x, pr.y, H->W, item_title, NULL, &SINK);
+		ui_flex_marks(&G, &LK, &WORDS, &ar->a, &g, pr.x, pr.y, H->W, item_title, NULL, NULL);
+	} else if (g.short_) {
+		/* browse: every widget at its least, clipped, and the message Arrange gives (FR-004) */
+		char t[200];
+		snprintf(t, sizeof t, WORDS.fit, g.deficit, "");
+		UiFont bf = fpx(&H->v->titleFont, 14), sf = fpx(&H->v->dateFont, 14);
+		double ww = pr.w, tx = pr.x + 42;
+		double th = ui_text_wrap(&G, &bf, t, 0, 0, ww - 54, 2, 1.35, 0), sh = ui_text_wrap(&G, &sf, WORDS.fit_sub, 0, 0, ww - 54, 3, 1.35, 0);
+		double bh = 10 + th + sh + 10;
+		ui_rrect(&G, pr.x, pr.y, ww, bh, btn_r(), PAPER);
+		ui_stroke_rrect(&G, pr.x, pr.y, ww, bh, btn_r(), 2.5, INK, 0);
+		ui_icon_material(&G, "info", 20, pr.x + 22, pr.y + 20, INK);
+		ui_text_wrap(&G, &bf, t, tx, pr.y + 10, ww - 54, 2, 1.35, INK);
+		ui_text_wrap(&G, &sf, WORDS.fit_sub, tx, pr.y + 10 + th, ww - 54, 3, 1.35, INK);
+	}
+	if (!ar && tree)
+		ui_flex_node_free(tree);
+}
+
+/* a square 48 px button of the foot: the page marks, the swaps, the new page */
+static void foot_sq(struct rect r, const char *icon_path, const char *label, bool here, bool dashed, enum act act, int a,
+		    int b)
+{
+	const UiVoice *v = H->v;
+	double rad = H->v->btn.r[0] == UI_HALF ? r.h / 2 : H->v->btn.r[0];
+	if (here)
+		ui_rrect(&G, r.x, r.y, r.w, r.h, rad, INK);
+	else
+		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, rad, 1.5, dashed ? SUB : INK, dashed ? 1 : 0);
+	ui_col fg = here ? PAPER : dashed ? SUB : INK;
+	if (icon_path) {
+		if (G.paint)
+			ui_icon_path(G.cr, icon_path, r.x + r.w / 2 - 10, r.y + r.h / 2 - 10, 20, fg, 1.6);
+	} else {
+		UiFont f = fpx(&v->pageFont, 15);
+		ui_text(&G, &f, label, r.x + r.w / 2, r.y + (r.h - text_h(&f)) / 2, 1, 0, fg, NULL);
+	}
+	hit_add(r, act, a, b, NULL, true, rad);
+}
+
+/* the foot: the marks of the pages and ‹ ›; in Arrange the page swaps and a new page, and the bar */
+static void paint_foot(struct rect pr)
+{
+	struct arrange *ar = H->arr;
+	double d = touch(), y = pr.y + pr.h + 8;
+	int np = ar ? (int)ar->npages : (int)H->conf.npages;
+	if (np < 1)
+		np = 1;
+	H->npages = np;
+	region_add((struct rect){ 0, y - 4, H->W, H->H - y + 4 }, R_HINT, -1);
+	UiFont cap = fpx(&H->v->dateFont, 12);
+	if (ar) {
+		/* ⇐ PAGE 1 2 3 + ⇒: the swaps move the whole page shown; the marks turn to a page */
+		double marks = np * (d + 6) + d + 6, capw = ui_text_w(&G, &cap, "PAGE", NULL) + 12;
+		double x0 = (H->W - (marks + capw)) / 2;
+		bool can_l = H->page > 0, can_r = H->page + 1 < np;
+		struct rect sl = { PAD_X, y, d, d }, sr = { H->W - PAD_X - d, y, d, d };
+		if (can_l)
+			foot_sq(sl, IC_SWAP_L, NULL, false, false, A_FLEX, HO_PAGE_SWAP, -1);
+		else
+			ui_stroke_rrect(&G, sl.x, sl.y, sl.w, sl.h, 8, 1.5, UI_RULE, 1);
+		if (can_r)
+			foot_sq(sr, IC_SWAP_R, NULL, false, false, A_FLEX, HO_PAGE_SWAP, 1);
+		else
+			ui_stroke_rrect(&G, sr.x, sr.y, sr.w, sr.h, 8, 1.5, UI_RULE, 1);
+		ui_text(&G, &cap, "PAGE", x0 + 6, y + (d - text_h(&cap)) / 2, 0, 0, SUB, NULL);
+		double x = x0 + capw;
+		for (int i = 0; i < np; i++, x += d + 6) {
+			char l[8];
+			snprintf(l, sizeof l, "%d", i + 1);
+			foot_sq((struct rect){ x, y, d, d }, NULL, l, i == H->page, false, A_FLEX, HO_PAGE, i);
+		}
+		foot_sq((struct rect){ x, y, d, d }, IC_PLUS, NULL, false, true, A_FLEX, HO_PAGE_NEW, 0);
+		/* the bar: Add widget, Remove, Turned, and a line of what to do */
+		char nb[200];
+		const char *notice = other_notice(nb, sizeof nb);
+		double by = H->H - ui_flex_bar_h(&LK);
+		ui_flex_footbar(&LG, &LK, &WORDS, &ar->a, H->W, by, notice, NULL, 0, &SINK);
+		ui_flex_footbar(&G, &LK, &WORDS, &ar->a, H->W, by, notice, NULL, 0, NULL);
+		return;
+	}
+	/* ‹ 1 2 3 › centred; with one page, only its mark */
+	double marks = np * (d + 6) - 6, total = np > 1 ? marks + 2 * (d + 10) : marks, x = (H->W - total) / 2;
+	if (np > 1) {
+		if (H->page > 0)
+			foot_sq((struct rect){ x, y, d, d }, IC_CHEV_L, NULL, false, false, A_PAGE_PREV, -1, 0);
+		else
+			ui_stroke_rrect(&G, x, y, d, d, 8, 1.5, UI_RULE, 1);
+		x += d + 10;
+	}
+	for (int i = 0; i < np; i++, x += d + 6) {
+		char l[8];
+		snprintf(l, sizeof l, "%d", i + 1);
+		foot_sq((struct rect){ x, y, d, d }, NULL, l, i == H->page, false, A_PAGE_GOTO, i, 0);
+	}
+	if (np > 1) {
+		x += 4;
+		if (H->page + 1 < np)
+			foot_sq((struct rect){ x, y, d, d }, IC_CHEV_R, NULL, false, false, A_PAGE_NEXT, -1, 0);
+		else
+			ui_stroke_rrect(&G, x, y, d, d, 8, 1.5, UI_RULE, 1);
+	}
+	UiFont hf = fpx(&H->v->dateFont, 12.5);
+	ui_text(&G, &hf, "Tap an app to open it on a new screen \xc2\xb7 hold for more \xc2\xb7 pages are one screen wide", H->W / 2.0,
+		y + d + 6, 1, H->W - 2 * PAD_X, SUB, NULL);
 }
 
 /* ---- sheets ----------------------------------------------------------------------------- */
@@ -931,69 +969,81 @@ static bool on_home(const char *ref)
 	return false;
 }
 
-static int gallery_rows(struct srow *rows, int max)
+/* ---- the Add widget sheet (board home2.add): groups of tiles ------------------------------------ */
+
+struct gtile {
+	const char *icon;
+	char name[100], shows[300], size[160];
+	bool has, broken;
+	int row, group;
+};
+
+static const char *const GROUPS[3][2] = {
+	{ "Built in", "Home's own widgets, shipped with Home" },
+	{ "From your apps", "Widgets apps bring, and modules installed with them" },
+	{ "Your widgets", "Script widgets in your own folder" },
+};
+
+static int gallery_tiles(struct gtile *t, int max)
 {
 	int n = 0;
 	for (size_t i = 0; i < H->mods.n && n < max; i++, n++) {
 		const struct module *mo = &H->mods.e[i];
-		struct srow *r = &rows[n];
-		memset(r, 0, sizeof *r);
-		const char *id = strchr(mo->ref, '/') + 1;
-		const char *origin = !strncmp(mo->ref, "home/", 5) ? "Built into Home" : "Module";
+		struct gtile *g = &t[n];
+		memset(g, 0, sizeof *g);
+		g->row = (int)i;
+		g->group = !strncmp(mo->ref, "home/", 5) ? 0 : 1;
 		if (!mo->ok) {
-			r->icon = "error";
-			snprintf(r->name, sizeof r->name, "%s", mo->m.name ? mo->m.name : id);
-			snprintf(r->sub, sizeof r->sub, "%s · can't be added: %s", origin, mo->err);
+			g->icon = "error";
+			g->broken = true;
+			snprintf(g->name, sizeof g->name, "%s", mo->m.name ? mo->m.name : strchr(mo->ref, '/') + 1);
+			snprintf(g->shows, sizeof g->shows, "can't be added: %s", mo->err);
 			continue;
 		}
-		bool has = !mo->m.multiple && on_home(mo->ref);
-		r->icon = mo->m.icon;
-		snprintf(r->name, sizeof r->name, "%s", mo->m.name);
-		snprintf(r->sub, sizeof r->sub, "%s · %s · 1, 2, 3 or 5 rows tall", origin,
-			 mo->m.description ? mo->m.description : "");
-		r->btn_icon = has ? "check" : "add";
-		r->btn_dim = has;
-		r->act = has ? A_NONE : A_GAL_ADD;
-		r->a = (int)i;
-		r->act_on_button = true;
+		struct wsizes z;
+		manifest_sizes(&mo->m, true, &z);
+		g->icon = mo->m.icon;
+		g->has = !mo->m.multiple && on_home(mo->ref);
+		snprintf(g->name, sizeof g->name, "%s", mo->m.name);
+		snprintf(g->shows, sizeof g->shows, "%s", mo->m.description ? mo->m.description : "");
+		snprintf(g->size, sizeof g->size, "smallest %d \xc3\x97 %d \xc2\xb7 prefers %d wide", z.min_w, z.min_h, z.pref_w);
 	}
 	for (size_t e = 0; e < H->cat.n && n < max; e++, n++) {
 		const struct catalog_entry *ce = &H->cat.e[e];
-		struct srow *r = &rows[n];
-		memset(r, 0, sizeof *r);
+		struct gtile *g = &t[n];
+		memset(g, 0, sizeof *g);
+		g->row = (int)(H->mods.n + e);
+		g->group = !strncmp(ce->ref, "builtin/", 8) ? 0 : !strncmp(ce->ref, "system/", 7) ? 1 : 2;
 		const char *id = strchr(ce->ref, '/') + 1;
-		char origin[200];
-		if (!strncmp(ce->ref, "builtin/", 8))
-			snprintf(origin, sizeof origin, "Built in · %s", id);
-		else if (!strncmp(ce->ref, "system/", 7))
-			snprintf(origin, sizeof origin, "From an app · %s", id);
-		else
-			snprintf(origin, sizeof origin, "Your widget · ~/.local/share/glassine/widgets/%s", id);
 		if (!ce->ok) {
-			r->icon = "error";
-			snprintf(r->name, sizeof r->name, "%s", id);
-			snprintf(r->sub, sizeof r->sub, "%s · can't be added: %s", origin, ce->err);
+			g->icon = "error";
+			g->broken = true;
+			snprintf(g->name, sizeof g->name, "%s", id);
+			snprintf(g->shows, sizeof g->shows, "can't be added: %s", ce->err);
 			continue;
 		}
-		bool has = on_home(ce->ref);
 		const struct manifest *m = &ce->m;
+		struct wsizes z;
+		manifest_sizes(m, false, &z);
 		char when[96];
 		refresh_text(m, when, sizeof when);
-		const char *sizes = m->nsizes > 1 ? "half or full width" : m->sizes[0] == SIZE_WIDE ? "full width" : "half width";
-		r->icon = m->icon;
-		snprintf(r->name, sizeof r->name, "%s", m->name);
-		/* the description without its full stop: the parts are joined with dots */
 		const char *ds = m->description ? m->description : "";
 		int dl = (int)strlen(ds);
 		if (dl > 0 && ds[dl - 1] == '.')
 			dl--;
-		snprintf(r->sub, sizeof r->sub, "%s%s%.*s · %s · refreshes %s", origin, dl ? " · " : "", dl, ds, sizes, when);
-		r->btn_icon = has ? "check" : "add";
-		r->btn_dim = has;
-		r->act = has ? A_NONE : A_GAL_ADD;
-		r->a = (int)(H->mods.n + e);
-		r->act_on_button = true;
+		g->icon = m->icon;
+		g->has = on_home(ce->ref);
+		snprintf(g->name, sizeof g->name, "%s", m->name);
+		snprintf(g->shows, sizeof g->shows, "%.*s%srefreshes %s", dl, ds, dl ? " \xc2\xb7 " : "", when);
+		snprintf(g->size, sizeof g->size, "smallest %d \xc3\x97 %d \xc2\xb7 prefers %d wide", z.min_w, z.min_h, z.pref_w);
 	}
+	/* by group, then as listed */
+	for (int a = 1; a < n; a++)
+		for (int b = a; b > 0 && t[b - 1].group > t[b].group; b--) {
+			struct gtile x = t[b];
+			t[b] = t[b - 1];
+			t[b - 1] = x;
+		}
 	return n;
 }
 
@@ -1066,8 +1116,177 @@ static int settings_rows(struct srow *rows, int max, const struct value *d, char
 	return n;
 }
 
+/* the sheets of Arrange (Add widget, a widget's settings): the library's bottom sheet above the bar */
+static void paint_bottom_sheet(void)
+{
+	const UiVoice *v = H->v;
+	bool gal = H->sheet == SHEET_GALLERY;
+	double bar = ui_flex_bar_h(&LK), W = H->W, d = touch();
+	double top = PAD_TOP + header_h() + 8;
+	double sh = round((H->H - top - bar) * (gal ? 0.8 : 0.62));
+	char title[160] = "", lead[400] = "", notes[4][300];
+	struct srow rows[CATALOG_MAX + 8];
+	int nrows = 0, nnotes = 0;
+	struct gtile tiles[CATALOG_MAX + 16];
+	int nt = 0;
+	if (gal) {
+		snprintf(title, sizeof title, "Add widget");
+		snprintf(lead, sizeof lead, "Each widget needs at least its smallest size; Home says so if the page can't give it. "
+					     "It joins the selected widget's row or column.");
+		nt = gallery_tiles(tiles, CATALOG_MAX + 16);
+	} else {
+		struct card *c = &H->cards[H->sheet_card];
+		char nb[128];
+		snprintf(title, sizeof title, "%s \xc2\xb7 settings", card_name(H, c, nb, sizeof nb));
+		source_label(c, lead, sizeof lead);
+		char t2[160];
+		nrows = settings_rows(rows, CATALOG_MAX + 8, c->edit_desc, t2, sizeof t2, notes, &nnotes);
+		if (!c->edit_desc && c->fail[0])
+			snprintf(notes[nnotes++], 300, "Couldn't show the settings: %s", c->fail);
+	}
+	/* everything outside closes the sheet; the sheet itself takes its taps */
+	hit_add((struct rect){ 0, 0, H->W, H->H }, A_SHEET_OUTSIDE, -1, 0, NULL, false, 0);
+	double y0 = H->H - bar - sh;
+	hit_add((struct rect){ 0, y0, W, sh }, A_NONE, 0, 0, NULL, false, 0);
+	region_add((struct rect){ 0, y0 - 2, W, sh + 4 }, R_SHEET, -1);
+	/* its frame, title, Close and lead (layout pass for the targets, then the drawing) */
+	ui_flex_sheet(&LG, &LK, &WORDS, W, H->H, sh, title, lead, &SINK);
+	double cy = ui_flex_sheet(&G, &LK, &WORDS, W, H->H, sh, title, lead, NULL);
+	UiFont sf = fpx(&v->dateFont, 12.5);
+	double yb = H->H - bar - 8;
+	if (!gal) {
+		double y = cy, inner = W - 32;
+		cairo_save(G.cr);
+		cairo_rectangle(G.cr, 0, cy, W, yb - cy);
+		cairo_clip(G.cr);
+		for (int k = 0; k < nrows; k++) {
+			double rh = sheet_row_h(&rows[k], inner, 1, 56, &sf);
+			paint_sheet_row(&rows[k], (struct rect){ 16, y, inner, rh }, 1, &sf);
+			y += rh;
+		}
+		cairo_restore(G.cr);
+		for (int k = 0; k < nnotes && y < yb; k++)
+			y += ui_text_wrap(&G, &sf, notes[k], 16, y + 6, inner, 4, 0, SUB) + 12;
+		return;
+	}
+	/* Add widget: the groups and their tiles in two columns, in pages */
+	double colw = (W - 32 - 8) / 2;
+	UiFont nf = fpx(&v->titleFont, 15), tf = fpx(&v->dateFont, 11);
+	struct line { int group; int a, b; double h; } lines[CATALOG_MAX * 2 + 8];
+	int nl = 0;
+	for (int g = 0; g < 3; g++) {
+		int first = -1;
+		for (int k = 0; k < nt; k++)
+			if (tiles[k].group == g && first < 0)
+				first = k;
+		if (first < 0)
+			continue;
+		lines[nl++] = (struct line){ g, -1, -1, 8 + text_h(&v->lbl) + 2 + text_h(&tf) + 4 };
+		int prev = -1;
+		for (int k = first; k < nt && tiles[k].group == g; k++) {
+			if (prev < 0) {
+				prev = k;
+				continue;
+			}
+			lines[nl++] = (struct line){ g, prev, k, 0 };
+			prev = -1;
+		}
+		if (prev >= 0)
+			lines[nl++] = (struct line){ g, prev, -1, 0 };
+	}
+	for (int k = 0; k < nl; k++) {
+		if (lines[k].a < 0)
+			continue;
+		double h = 0;
+		for (int m = 0; m < 2; m++) {
+			int t = m ? lines[k].b : lines[k].a;
+			if (t < 0)
+				continue;
+			double th = 8 + text_h(&nf) + 2 + (tiles[t].shows[0] ? ui_text_wrap(&G, &tf, tiles[t].shows, 0, 0, colw - 20 - 22 - d, 2, 1.35, 0) + 2 : 0) +
+				    (tiles[t].size[0] ? text_h(&tf) + 2 : 0) + 8;
+			h = th > h ? th : h;
+		}
+		lines[k].h = h < 64 ? 64 : h;
+		lines[k].h = tap(lines[k].h) + 8;
+	}
+	/* the pages: lines that fit; a heading stays with its first tiles */
+	double avail = yb - cy;
+	int pg_first[16], np = 0, k = 0;
+	while (k < nl && np < 16) {
+		double used = 0;
+		pg_first[np++] = k;
+		while (k < nl) {
+			double need = lines[k].h + (lines[k].a < 0 && k + 1 < nl ? lines[k + 1].h : 0);
+			if (used + need > avail && used > 0)
+				break;
+			used += lines[k].h;
+			k++;
+		}
+	}
+	if (!np)
+		pg_first[np++] = 0;
+	H->sheet_pages = np;
+	if (H->sheet_page >= np)
+		H->sheet_page = np - 1;
+	int from = pg_first[H->sheet_page], to = H->sheet_page + 1 < np ? pg_first[H->sheet_page + 1] : nl;
+	/* the pager, left of Close */
+	if (np > 1) {
+		double cw = ui_text_w(&G, &LK.btn, WORDS.close, NULL) + 28, cyh = H->H - bar - sh + 14 + d / 2;
+		double xr = W - 16 - cw - 12;
+		char lbl[16];
+		snprintf(lbl, sizeof lbl, "%d / %d", H->sheet_page + 1, np);
+		struct rect nx = sq(xr, cyh, d);
+		icon_button(nx, "chevron_right", 24, INK, false, A_SHEET_NEXT, -1, 0, H->sheet_page + 1 < np);
+		double lw = ui_text_w(&G, &v->pageFont, lbl, NULL);
+		ui_text(&G, &v->pageFont, lbl, nx.x - 6 - lw / 2, cyh - text_h(&v->pageFont) / 2, 1, 0, SUB, NULL);
+		struct rect pv = sq(nx.x - 12 - lw, cyh, d);
+		icon_button(pv, "chevron_left", 24, INK, false, A_SHEET_PREV, -1, 0, H->sheet_page > 0);
+	}
+	double y = cy;
+	for (int li = from; li < to; li++) {
+		const struct line *ln = &lines[li];
+		if (ln->a < 0) {
+			UiFont gh = fpx(&v->lbl, 12);
+			ui_text(&G, &v->lbl, GROUPS[ln->group][0], 16, y + 8, 0, W - 32, INK, NULL);
+			ui_text(&G, &tf, GROUPS[ln->group][1], 16, y + 8 + text_h(&v->lbl) + 2, 0, W - 32, SUB, NULL);
+			(void)gh;
+			y += ln->h;
+			continue;
+		}
+		for (int m = 0; m < 2; m++) {
+			int t = m ? ln->b : ln->a;
+			if (t < 0)
+				continue;
+			const struct gtile *g = &tiles[t];
+			struct rect r = { 16 + m * (colw + 8), y, colw, ln->h - 8 };
+			ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r(), g->has ? 3 : 1.5, INK, g->broken ? 1 : 0);
+			ui_icon_material(&G, g->icon ? g->icon : "widgets", 22, r.x + 22, r.y + 8 + 13, INK);
+			double tx = r.x + 42, tw = r.w - 42 - 10 - d, ty = r.y + 8;
+			ui_text(&G, &nf, g->name, tx, ty, 0, tw, INK, NULL);
+			ty += text_h(&nf) + 2;
+			if (g->shows[0])
+				ty += ui_text_wrap(&G, &tf, g->shows, tx, ty, tw, 2, 1.35, SUB) + 2;
+			if (g->size[0])
+				ui_text(&G, &tf, g->size, tx, ty, 0, tw, SUB, NULL);
+			/* the icon-only Add button, a check once the widget is on Home (FR-032) */
+			if (!g->broken) {
+				struct rect b = sq(r.x + r.w - 6, r.y + r.h / 2, d - 8);
+				button_box(b, false);
+				ui_icon_material(&G, g->has ? "check" : "add", 20, b.x + b.w / 2, b.y + b.h / 2, g->has ? SUB : INK);
+			}
+			if (!g->broken && !g->has)
+				hit_add(r, A_FLEX, HO_ADD_ROW, g->row, NULL, true, btn_r());
+		}
+		y += ln->h;
+	}
+}
+
 static void paint_sheet(void)
 {
+	if (H->sheet != SHEET_MENU) {
+		paint_bottom_sheet();
+		return;
+	}
 	const UiVoice *v = H->v;
 	struct srow rows[CATALOG_MAX + 8];
 	int nrows = 0, cols = 1, clamp = 1, nnotes = 0;
@@ -1083,24 +1302,6 @@ static void paint_sheet(void)
 		snprintf(sub, sizeof sub, "%s%s%s", fav ? "Favourite" : "App", a && a->origin[0] ? " · " : "", a ? a->origin : "");
 		icon = a ? cat_icon(a->cat) : "apps";
 		app_icon = a && a->icon[0] ? a->icon : NULL;
-	} else if (H->sheet == SHEET_GALLERY) {
-		nrows = gallery_rows(rows, CATALOG_MAX + 8);
-		snprintf(title, sizeof title, "Add a widget");
-		snprintf(sub, sizeof sub, "Built in, from your apps, or your own");
-		icon = "widgets";
-		cols = 2;
-		clamp = 3;
-		minh = 84;
-		sw = H->orient == ORIENT_LANDSCAPE ? 880 : H->W - 24;
-	} else {
-		struct card *c = &H->cards[H->sheet_card];
-		char nb[128];
-		const char *name = card_name(H, c, nb, sizeof nb);
-		snprintf(title, sizeof title, "%s", name);
-		snprintf(sub, sizeof sub, "Settings for %s", name);
-		nrows = settings_rows(rows, CATALOG_MAX + 8, c->edit_desc, title, sizeof title, notes, &nnotes);
-		if (!c->edit_desc && c->fail[0])
-			snprintf(notes[nnotes++], 300, "Couldn't show the settings: %s", c->fail);
 	}
 	if (sw > H->W - 24)
 		sw = H->W - 24;
@@ -1201,6 +1402,26 @@ static void paint_sheet(void)
 		y += ui_text_wrap(&G, &sf, notes[k], x, y, inner, 6, 0, SUB) + 10;
 }
 
+/* "Discard your changes?" (FR-031): Discard changes, Keep editing */
+static void paint_discard(void)
+{
+	const UiVoice *v = H->v;
+	double w = H->W - 2 * PAD_X > 520 ? 520 : H->W - 2 * PAD_X, d = touch();
+	UiFont tf = fpx(&v->titleFont, 18), sf = fpx(&v->dateFont, 14);
+	const char *q = "Discard the changes?", *sub = "The page goes back to how it was when you opened Arrange.";
+	double sh = ui_text_wrap(&G, &sf, sub, 0, 0, w - 32, 3, 1.4, 0);
+	double h = 16 + text_h(&tf) + 8 + sh + 16 + d + 16, x = (H->W - w) / 2, y = (H->H - h) / 2;
+	hit_add((struct rect){ 0, 0, H->W, H->H }, A_NONE, 0, 0, NULL, false, 0); /* modal */
+	region_add((struct rect){ x - 4, y - 4, w + 8, h + 8 }, R_SHEET, -1);
+	ui_rrect(&G, x, y, w, h, btn_r(), PAPER);
+	ui_stroke_rrect(&G, x, y, w, h, btn_r(), 2.5, INK, 0);
+	ui_text(&G, &tf, q, x + 16, y + 16, 0, w - 32, INK, NULL);
+	ui_text_wrap(&G, &sf, sub, x + 16, y + 16 + text_h(&tf) + 8, w - 32, 3, 1.4, SUB);
+	double by = y + h - 16 - d, xr = x + w - 16;
+	xr -= fbtn(xr, by, "Discard changes", NULL, 1, HO_DISCARD, 0, 2) + 8;
+	fbtn(xr, by, "Keep editing", NULL, 0, UI_FLEX_CLOSE, 0, 2);
+}
+
 /* ---- the scene ------------------------------------------------------------------------ */
 
 void scene_paint(struct home *h, cairo_t *cr)
@@ -1214,20 +1435,23 @@ void scene_paint(struct home *h, cairo_t *cr)
 	PAPER = h->v->screenBg;
 	h->nhits = 0;
 	h->nregions = 0;
+	flex_setup();
+	words_setup();
 	ui_fill_rect(&G, 0, 0, h->W, h->H, PAPER);
-	count_pages();
-	double top = paint_header() + 12;
-	const char *hint = h->edit ? "⤢ changes size · × removes · round buttons swap whole pages"
-				   : "Tap an app to open it on a new screen · hold for more";
-	UiFont hf = fpx(&h->v->dateFont, 12.5);
-	double hh = text_h(&hf), hy = h->H - PAD_BOTTOM - hh;
-	ui_text(&G, &hf, hint, h->W / 2.0, hy, 1, h->W - 2 * PAD_X, SUB, NULL);
-	region_add((struct rect){ 0, hy - 2, h->W, h->H - hy + 2 }, R_HINT, -1); /* to the bottom edge: the glyphs reach below hh */
-	paint_page(top, hy - 12);
+	struct rect pr = scene_page_rect(h, h->W, h->H);
+	if (h->arr)
+		arrange_fit(h); /* every page, upright and turned: Done and the message follow */
+	paint_header();
+	paint_page(pr);
+	paint_foot(pr);
 	if (h->sheet != SHEET_NONE) {
 		for (int i = 0; i < h->nhits; i++)
 			h->hits[i].focus = false;
 		paint_sheet();
+	} else if (h->arr && h->arr->asking) {
+		for (int i = 0; i < h->nhits; i++)
+			h->hits[i].focus = false;
+		paint_discard();
 	}
 	/* the keyboard's ring: 2 px, 2 px out */
 	if (h->focus >= 0) {

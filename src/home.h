@@ -24,13 +24,13 @@
 
 #include <cairo.h>
 #include <glassine-ui.h>
+#include <glassine-ui-flex.h>
 
 #include "apps.h"
 #include "catalog.h"
 #include "conf.h"
 #include "desc.h"
 #include "modreg.h"
-#include "pack.h"
 #include "sandbox.h"
 #include "sched.h"
 
@@ -44,6 +44,8 @@
 /* FR-041: a press counts this far around a smaller control (hit_at), in design px; and never
  * less than the smallest tap target in millimetres (ui_min_tap, home_touch_min) */
 #define TOUCH_MIN 48
+/* the design's system bar, which stays on top when the screen is turned (GlassineOS/ui ui_flex_turned_size) */
+#define SYS_BAR 40
 #define IMAGE_MAX_BYTES (20 * 1024 * 1024)
 /* sources over this many pixels aren't decoded (dashed frame): memory follows the pixels, not the bytes */
 #define IMAGE_MAX_SOURCE_PX (40LL * 1000 * 1000)
@@ -57,16 +59,16 @@
 
 struct rect { double x, y, w, h; };
 
+enum orient { ORIENT_PORTRAIT, ORIENT_LANDSCAPE };
+
 enum act {
 	A_NONE,
-	A_PAGE_PREV, A_PAGE_NEXT, A_ARRANGE, A_DONE,
+	A_PAGE_PREV, A_PAGE_NEXT, A_PAGE_GOTO /* a: page */, A_ARRANGE,
+	A_FLEX,           /* a: the library's operation or Home's (enum home_op), b: its argument */
 	A_MODULE,         /* a: card; a tap on an area a widget module reported (hold: hit.hold) */
 	A_WBUTTON,        /* a: card, b: button index in its description */
-	A_CTL_SETTINGS, A_CTL_SIZE, A_CTL_REMOVE, /* a: card */
-	A_ADD_CARD, A_SWAP /* a, b: cards */, A_PAGE_SWAP /* a, b: pages */, A_PEEK /* a: page */,
 	A_SHEET_CLOSE, A_SHEET_OUTSIDE, A_SHEET_PREV, A_SHEET_NEXT,
 	A_MENU_NEW, A_MENU_HERE, A_MENU_FAV, A_MENU_CONF,
-	A_GAL_ADD,        /* a: gallery row */
 	A_SET_ROW,        /* a: item, b: row of a list in the settings description */
 	A_SET_BUTTON,     /* a: item */
 };
@@ -114,6 +116,32 @@ struct card {
 	struct img img[DESC_MAX_IMAGES];
 };
 
+/* Home's own arranging operations, after the library's (UI_FLEX_APP on) */
+enum home_op {
+	HO_DONE = UI_FLEX_APP, HO_CANCEL, HO_DISCARD, HO_PAGE /* arg: page */, HO_PAGE_SWAP /* arg: -1 before, 1 after */,
+	HO_PAGE_NEW, HO_ADD_ROW /* arg: the gallery's row */, HO_ARRANGE, HO_NOOP,
+};
+
+/* What Arrange works on (arrange.c): the layout as a copy that lives in h->conf until Done */
+struct arrange {
+	struct home_conf saved;        /* the layout as it was when Arrange opened (Cancel puts it back) */
+	UiFlexNode **root;             /* one tree per page, in step with h->conf.pages after every operation */
+	size_t npages;
+	char **ids;                    /* the items' widget uuids (the trees point at them) */
+	size_t nids;
+	UiFlexPlain plain;             /* the page being arranged */
+	UiFlexArrange a;
+	bool dirty;                    /* Home's own changes (pages, settings); the library's is a.dirty */
+	bool asking;                   /* the question: discard the changes? */
+	char notice[200];              /* what the last action said (the foot's line) */
+	int bad_page;                  /* the first page that doesn't fit (-1: all do), set by the paint */
+	double bad_deficit;
+	bool bad_turned;
+	bool bad_here;                 /* it is the page shown */
+	UiFlexGrid grid;               /* the page as last painted, and where its origin was (the drag by hand) */
+	double ox, oy;
+};
+
 enum sheet { SHEET_NONE, SHEET_MENU, SHEET_GALLERY, SHEET_SETTINGS };
 
 /* What the outside does for Home. */
@@ -136,7 +164,6 @@ struct home {
 	int dw, dh;
 	double S;
 	enum orient orient;
-	struct grid grid;
 	/*
 	 * The text size (1.0 to 1.5, ~/.config/glassine/text-size) and the millimetres of
 	 * a design px on the glass (0: unknown, no minimum sizes): the factor over the
@@ -175,6 +202,10 @@ struct home {
 	/* view */
 	int page, npages;
 	bool edit;
+	struct arrange *arr;           /* Arrange (edit) */
+	bool pending_outside;          /* the file's widgets changed outside while Arrange was open */
+	bool dragging;                 /* a drag by hand began on the selection */
+	bool page_short;               /* the page shown doesn't fit: every widget at its least, clipped */
 	enum sheet sheet;
 	int sheet_card;
 	char menu_app[APP_ID_MAX];
@@ -259,10 +290,41 @@ void home_paint(struct home *h, bool background_too);
 
 /* scene.c */
 void scene_paint(struct home *h, cairo_t *cr);
-void scene_layout_page(struct home *h, struct rect *grid);
-/* The grid of a W x H window: the design's, and more rows and lanes where they fit. */
-struct grid scene_grid(int W, int H);
-bool home_layout_pages(struct home *h, struct pack_pos *pos, int *npages_with_add, struct pack_pos *add);
+/* The page's area in a window of W x H design px (the same in browse and in Arrange). */
+struct rect scene_page_rect(const struct home *h, int W, int Hh);
+/* The height of a card's own header and padding above and below its body. */
+double scene_card_chrome(const struct home *h, const struct card *c);
+
+/* arrange.c: the layout of a page and Arrange (the shared arranging of GlassineOS/ui, spec 004) */
+struct node_sizes { double min_w, need_w, min_h, need_h; };
+void arrange_card_sizes(const struct home *h, int ci, bool land, double page_w, struct node_sizes *out);
+/* The tree of page p of the layout (items point at the widgets' uuids in h->conf), for browse; free with ui_flex_node_free. */
+UiFlexNode *arrange_page_tree(const struct home *h, int p);
+/* Fills the sizes the widgets declare, then lays the tree out in a w x h area. */
+void arrange_solve(const struct home *h, UiFlexNode *root, double w, double hh, bool land, UiFlexGrid *out);
+bool arrange_open(struct home *h);
+/* Closes Arrange: apply = keep the layout (Done), else put the saved one back (Cancel). */
+void arrange_close(struct home *h, bool apply);
+/* One operation (the library's, or Home's); true when something changed on screen. */
+bool arrange_act(struct home *h, int op, int arg);
+void arrange_select_page(struct home *h, int p);
+/* After the paint's layout: the fit of every page, upright and turned (sets bad_*, a.short_). */
+void arrange_fit(struct home *h);
+/* The widget that is selected: its index in conf.w, or -1. */
+int arrange_selected(const struct home *h);
+bool arrange_changed(const struct home *h);
+/* The drag by hand (the library's), in logical px; returns UI_FLEX_R_* flags for the release. */
+int arrange_press(struct home *h, double x, double y);
+bool arrange_motion(struct home *h, double x, double y);
+int arrange_release(struct home *h, double x, double y);
+/* The paint's window as laid out by the last scene (arrange.c needs it for the fit). */
+void home_cards_sync(struct home *h);
+void home_save(struct home *h);
+void home_outside(struct home *h);                  /* the layout file changed: read it again */
+void home_open_settings(struct home *h, int ci);
+void home_gallery_opened(struct home *h);
+void home_close_sheet(struct home *h);
+void home_motion(struct home *h, double x, double y);
 const char *card_name(const struct home *h, const struct card *c, char *buf, size_t len);
 bool card_has_settings(const struct home *h, const struct card *c);
 long long home_now(const struct home *h);
@@ -276,6 +338,8 @@ void card_module_stop(struct card *c);
 struct ghm_action card_module_act(struct card *c, bool hold, const struct rect *r);
 /* The card's title when its module has one */
 bool card_module_title(const struct card *c, char *buf, size_t len);
+/* The height the module's body prefers for a body this wide (module interface 1.1) */
+bool card_module_preferred(const struct card *c, double body_w, double *body_h);
 /* A new card's settings from its module (a map; NULL when none) */
 struct value *module_initial_props(struct home *h, const struct module *m);
 

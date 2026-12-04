@@ -2,6 +2,7 @@
 #include "manifest.h"
 
 #include <errno.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +10,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "pack.h"
 #include "places.h"
 #include "toml.h"
 
@@ -173,7 +173,8 @@ bool manifest_parse_ex(const char *text, size_t len, struct manifest *m, char *e
 	if (!root)
 		return false;
 	bool ok = true;
-	static const char *const known[] = { "format", "name", "icon", "description", "sizes", "reads", "refresh", "props" };
+	static const char *const known[] = { "format", "name", "icon", "description", "sizes", "reads", "refresh", "props",
+		"min_width", "min_height", "preferred_width", "preferred_height", "weight", "grow" };
 	static const char *const module_only[] = { "rows", "multiple", "order" };
 	for (size_t i = 0; i < root->u.m.n && ok; i++) {
 		bool k = false;
@@ -215,7 +216,7 @@ bool manifest_parse_ex(const char *text, size_t len, struct manifest *m, char *e
 		else
 			m->description = xstrdup(v->u.s.p);
 	}
-	if (ok && (v = want(root, "sizes", V_ARR, true, err, errlen, &ok))) {
+	if (ok && (v = want(root, "sizes", V_ARR, false, err, errlen, &ok))) {
 		if (v->u.a.n < 1 || v->u.a.n > 2)
 			ok = fail(err, errlen, "%s: one or two of \"half\", \"wide\"", "sizes");
 		for (size_t i = 0; ok && i < v->u.a.n; i++) {
@@ -275,12 +276,38 @@ bool manifest_parse_ex(const char *text, size_t len, struct manifest *m, char *e
 		if (ok && m->on_change && !m->nreads)
 			ok = fail(err, errlen, "%s: on_change needs files in reads", "refresh");
 	}
-	if (ok && module && (v = want(root, "rows", V_INT, false, err, errlen, &ok))) {
-		if (v->u.i != 1 && v->u.i != 2 && v->u.i != 3 && v->u.i != 5)
-			ok = fail(err, errlen, "%s: 1, 2, 3 or 5", "rows");
+	/* the layout sizes (design px) and weight */
+	static const struct { const char *key; size_t off; int lo, hi; } dims[] = {
+		{ "min_width", offsetof(struct manifest, min_w), 40, 2000 },
+		{ "preferred_width", offsetof(struct manifest, pref_w), 40, 2000 },
+		{ "min_height", offsetof(struct manifest, min_h), 40, 2000 },
+		{ "preferred_height", offsetof(struct manifest, pref_h), 40, 2000 },
+	};
+	for (size_t i = 0; ok && i < sizeof dims / sizeof *dims; i++)
+		if ((v = want(root, dims[i].key, V_INT, false, err, errlen, &ok))) {
+			if (v->u.i < dims[i].lo || v->u.i > dims[i].hi)
+				{
+				snprintf(err, errlen, "%s: %d to %d", dims[i].key, dims[i].lo, dims[i].hi);
+				ok = false;
+			}
+			else
+				*(int *)((char *)m + dims[i].off) = (int)v->u.i;
+		}
+	if (ok && m->pref_w && m->min_w && m->pref_w < m->min_w)
+		ok = fail(err, errlen, "%s: at least min_width", "preferred_width");
+	if (ok && m->pref_h && m->min_h && m->pref_h < m->min_h)
+		ok = fail(err, errlen, "%s: at least min_height", "preferred_height");
+	m->weight = 1;
+	if (ok && (v = want(root, "weight", V_INT, false, err, errlen, &ok))) {
+		if (v->u.i < 1 || v->u.i > 9)
+			ok = fail(err, errlen, "%s: 1 to 9", "weight");
 		else
-			m->rows = (int)v->u.i;
+			m->weight = (int)v->u.i;
 	}
+	if (ok && (v = want(root, "grow", V_BOOL, false, err, errlen, &ok)))
+		m->grow = v->u.b;
+	if (ok && module)
+		(void)want(root, "rows", V_INT, false, err, errlen, &ok); /* no effect: a module's height follows its content */
 	m->order = 100;
 	if (ok && module && (v = want(root, "order", V_INT, false, err, errlen, &ok))) {
 		if (v->u.i < 0 || v->u.i > 1000)
@@ -401,4 +428,19 @@ bool props_apply(const struct manifest *m, struct value *props, const struct val
 	for (size_t i = 0; i < set->u.m.n; i++)
 		v_map_set(props, set->u.m.k[i], coerce(v_map_get(m->props, set->u.m.k[i]), set->u.m.v[i]));
 	return true;
+}
+
+void manifest_sizes(const struct manifest *m, bool module, struct wsizes *o)
+{
+	bool half = !module && m->nsizes && m->sizes[0] == SIZE_HALF;
+	o->min_w = m->min_w ? m->min_w : module ? 150 : half ? 190 : 300;
+	o->pref_w = m->pref_w ? m->pref_w : module ? 420 : half ? 300 : 520;
+	o->min_h = m->min_h ? m->min_h : module ? 152 : 112;
+	o->pref_h = m->pref_h ? m->pref_h : module ? o->min_h : 136;
+	if (o->pref_w < o->min_w)
+		o->pref_w = o->min_w;
+	if (o->pref_h < o->min_h)
+		o->pref_h = o->min_h;
+	o->weight = m->weight ? m->weight : 1;
+	o->grow = m->grow || module;
 }

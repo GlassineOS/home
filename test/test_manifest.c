@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../src/manifest.h"
-#include "../src/pack.h"
 #include "t.h"
 
 static const char *good =
@@ -173,18 +172,56 @@ int main(void)
 		static const char base[] = "name = \"M\"\nicon = \"apps\"\nsizes = [\"wide\"]\n";
 		char text[512], err[256];
 		struct manifest m;
-		snprintf(text, sizeof text, "%srows = 3\n", base);
-		CHECK(!manifest_parse(text, strlen(text), &m, err, sizeof err) && strstr(err, "rows: unknown key"));
 		snprintf(text, sizeof text, "%smultiple = true\n", base);
 		CHECK(!manifest_parse(text, strlen(text), &m, err, sizeof err) && strstr(err, "multiple: unknown key"));
+		snprintf(text, sizeof text, "%srows = 3\n", base);
+		CHECK(!manifest_parse(text, strlen(text), &m, err, sizeof err) && strstr(err, "rows: unknown key"));
 		snprintf(text, sizeof text, "%srows = 3\nmultiple = true\norder = 5\n", base);
-		CHECK(manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true));
-		CHECK_INT(m.rows, 3);
+		CHECK(manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true)); /* rows: read, ignored */
 		CHECK(m.multiple);
 		CHECK_INT(m.order, 5);
 		manifest_free(&m);
-		snprintf(text, sizeof text, "%srows = 4\n", base);
-		CHECK(!manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true) && strstr(err, "rows: 1, 2, 3 or 5"));
+	}
+	/* size declarations: defaults, the keys, and their limits */
+	{
+		static const char base[] = "name = \"M\"\nicon = \"apps\"\n";
+		char text[512], err[256];
+		struct manifest m;
+		struct wsizes z;
+		snprintf(text, sizeof text, "%ssizes = [\"wide\"]\n", base);
+		CHECK(manifest_parse(text, strlen(text), &m, err, sizeof err));
+		manifest_sizes(&m, false, &z);
+		CHECK_INT(z.min_w, 300);
+		CHECK_INT(z.min_h, 112);
+		CHECK_INT(z.pref_w, 520);
+		CHECK_INT(z.pref_h, 136);
+		CHECK_INT(m.weight, 1);
+		CHECK(!m.grow);
+		manifest_free(&m);
+		snprintf(text, sizeof text, "%smin_width = 20\n", base);
+		CHECK(!manifest_parse(text, strlen(text), &m, err, sizeof err) && strstr(err, "min_width"));
+		snprintf(text, sizeof text, "%smin_width = 220\nmin_height = 144\npreferred_width = 340\npreferred_height = 186\nweight = 2\ngrow = true\n", base);
+		CHECK(manifest_parse(text, strlen(text), &m, err, sizeof err));
+		manifest_sizes(&m, false, &z);
+		CHECK_INT(z.min_w, 220);
+		CHECK_INT(z.min_h, 144);
+		CHECK_INT(z.pref_w, 340);
+		CHECK_INT(z.pref_h, 186);
+		CHECK_INT(m.weight, 2);
+		CHECK(m.grow);
+		manifest_free(&m);
+		/* a module with nothing declared */
+		snprintf(text, sizeof text, "%smultiple = true\n", base);
+		CHECK(manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true));
+		manifest_sizes(&m, true, &z);
+		CHECK_INT(z.min_w, 150);
+		CHECK_INT(z.min_h, 152);
+		CHECK_INT(z.pref_w, 420);
+		manifest_free(&m);
+		snprintf(text, sizeof text, "%smin_width = 400\npreferred_width = 300\n", base);
+		CHECK(!manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true) && strstr(err, "preferred_width"));
+		snprintf(text, sizeof text, "%sweight = 10\n", base);
+		CHECK(!manifest_parse_ex(text, strlen(text), &m, err, sizeof err, true) && strstr(err, "weight"));
 	}
 	return t_done("manifest");
 }

@@ -2,6 +2,9 @@
 name = "Updates"
 icon = "system_update"
 description = "Updates waiting to be installed."
-sizes = ["half"]
+min_width = 200
+min_height = 112
+preferred_width = 300
+preferred_height = 130
 reads = ["~/data/updates.lua"]
 refresh = { on_change = true }

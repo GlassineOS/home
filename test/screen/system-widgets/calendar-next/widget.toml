@@ -2,6 +2,9 @@
 name = "Next"
 icon = "calendar_month"
 description = "Your next appointment."
-sizes = ["half", "wide"]
+min_width = 220
+min_height = 116
+preferred_width = 320
+preferred_height = 140
 reads = ["~/data/calendar.lua"]
 refresh = { every = "15m" }

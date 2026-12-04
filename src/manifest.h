@@ -13,6 +13,8 @@
 #include "value.h"
 
 #define WIDGET_FORMAT 1
+/* the shape a manifest's `sizes` names; the defaults of manifest_sizes follow it */
+enum { SIZE_HALF = -1, SIZE_WIDE = -2 };
 #define MAX_READS 16
 #define MAX_PATH_LEN 1024
 #define MIN_EVERY_S (15 * 60)
@@ -25,14 +27,17 @@ struct read_entry {
 struct manifest {
 	int format;
 	char *name, *icon, *description;
-	int sizes[2];          /* SIZE_HALF / SIZE_WIDE; sizes[0] is the default */
+	int sizes[2];          /* SIZE_HALF / SIZE_WIDE; sizes[0] is the shape the defaults follow (optional) */
 	size_t nsizes;
+	/* the layout sizes, design px (0: not declared, manifest_sizes gives the default) and weight */
+	int min_w, pref_w, min_h, pref_h;
+	int weight;            /* 1 to 9; 1 when not declared */
+	bool grow;             /* takes leftover space */
 	struct read_entry reads[MAX_READS];
 	size_t nreads;
 	bool on_change;        /* run when a file read in the last run changes */
 	long every_s;          /* interval in seconds, 0 for none */
 	struct value *props;   /* map of setting -> default (string, int, float or bool) */
-	int rows;              /* modules: the height of a new card in rows (1, 2, 3 or 5; 0: Home's) */
 	int order;             /* modules: where the gallery lists it (small first, then by name) */
 	bool multiple;         /* modules: may be added more than once */
 	bool has_edit;         /* widget.edit.lua exists (set by manifest_load) */
@@ -49,6 +54,10 @@ bool manifest_load_ex(const char *dir, struct manifest *m, char *err, size_t err
 bool manifest_load(const char *dir, struct manifest *m, char *err, size_t errlen);
 
 void manifest_free(struct manifest *m);
+
+/* What a widget declares for the layout (docs/widgets.md), with Home's defaults for what it didn't. */
+struct wsizes { int min_w, pref_w, min_h, pref_h, weight; bool grow; };
+void manifest_sizes(const struct manifest *m, bool module, struct wsizes *out);
 
 /* A read path: absolute, "~/" or "{place}/", no empty, "." or ".." parts; a trailing '/' marks a directory. */
 bool read_path_valid(const char *p, bool *dir);
