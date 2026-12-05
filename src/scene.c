@@ -28,6 +28,7 @@ static ui_col INK, SUB, PAPER;
 static double TAP; /* the least size of a tap target, design px (0: unknown) */
 static UiGc LG;    /* the same canvas for the layout pass of the library's chrome: it reports targets, draws nothing */
 static UiFlexLook LK;
+static UiFlexWords WORDS;
 
 /* ---- small helpers ------------------------------------------------------------- */
 
@@ -282,12 +283,16 @@ static double header_h(void)
 	return tap(grow(grow(HEAD_H, &v->headFont), &df));
 }
 
-/* below the page: in browse only a margin (the page marks are in the header); in Arrange the marks' row and the bar */
+/* below the page: only a margin. Arrange's controls are in the header and the bar under it, so the page is the same in browse and Arrange */
 static double foot_h(const struct home *h)
 {
-	if (!h->arr)
-		return 12;
-	return 8 + touch() + 4 + (touch() + 17);
+	return 12;
+}
+
+/* the band under the header that Arrange's bar (Add widget, Remove, Turned, the notice) fills; browse leaves it empty */
+static double bar_band_h(void)
+{
+	return touch() + 17;
 }
 
 struct rect scene_page_rect(const struct home *h, int W, int Hh)
@@ -299,7 +304,7 @@ struct rect scene_page_rect(const struct home *h, int W, int Hh)
 	double tp = ui_min_tap();
 	double save = TAP;
 	TAP = tp;
-	double top = PAD_TOP + header_h() + 8 + h->v->headRuleW + 12;
+	double top = PAD_TOP + header_h() + 8 + h->v->headRuleW + bar_band_h() + 12;
 	double bottom = foot_h(h);
 	TAP = save;
 	H = sv;
@@ -322,6 +327,7 @@ double scene_card_chrome(const struct home *h, const struct card *c)
 }
 
 /* ‹ 1 2 3 › right-aligned at xr in the header; nothing with fewer than two pages. Returns the width taken (with its gap). */
+static const char *other_notice(char *buf, size_t len);
 static void foot_sq(struct rect r, const char *icon_path, const char *label, bool here, bool dashed, enum act act, int a,
 		    int b);
 static double header_pager(double xr, double by)
@@ -349,6 +355,34 @@ static double header_pager(double xr, double by)
 	return xr - x0 + 12;
 }
 
+/* Arrange's page controls in the header: swap with the page before, the marks, a new page, swap with the page after */
+static double arrange_pager(double xr, double by)
+{
+	struct arrange *ar = H->arr;
+	int np = (int)ar->npages;
+	if (np < 1)
+		np = 1;
+	H->npages = np;
+	double d = touch(), total = (np + 3) * (d + 6) - 6, x = xr - total, x0 = x;
+	if (H->page > 0)
+		foot_sq((struct rect){ x, by, d, d }, IC_SWAP_L, NULL, false, false, A_FLEX, HO_PAGE_SWAP, -1);
+	else
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+	x += d + 6;
+	for (int i = 0; i < np; i++, x += d + 6) {
+		char l[8];
+		snprintf(l, sizeof l, "%d", i + 1);
+		foot_sq((struct rect){ x, by, d, d }, NULL, l, i == H->page, false, A_FLEX, HO_PAGE, i);
+	}
+	foot_sq((struct rect){ x, by, d, d }, IC_PLUS, NULL, false, true, A_FLEX, HO_PAGE_NEW, 0);
+	x += d + 6;
+	if (H->page + 1 < np)
+		foot_sq((struct rect){ x, by, d, d }, IC_SWAP_R, NULL, false, false, A_FLEX, HO_PAGE_SWAP, 1);
+	else
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+	return xr - x0 + 12;
+}
+
 static double paint_header(void)
 {
 	const UiVoice *v = H->v;
@@ -360,6 +394,7 @@ static double paint_header(void)
 		/* Done applies, Cancel asks first when something changed (FR-031); Done is off while it doesn't fit */
 		xr -= fbtn(xr, by, "Done", IC_CHECK, ar->bad_page >= 0 ? 2 : 1, HO_DONE, 0, 2) + 8;
 		xr -= fbtn(xr, by, "Cancel", NULL, 3, HO_CANCEL, 0, 2) + 12;
+		xr -= arrange_pager(xr, by);
 	} else {
 		xr -= fbtn(xr, by, "Arrange", IC_APP, 0, HO_ARRANGE, 0, 2) + 12;
 		xr -= header_pager(xr, by);
@@ -367,8 +402,7 @@ static double paint_header(void)
 	char title[96], sub[160];
 	if (ar) {
 		snprintf(title, sizeof title, "Arrange Home");
-		snprintf(sub, sizeof sub, "Page %d of %zu \xc2\xb7 tap a widget to select it \xc2\xb7 drag it or its edge", H->page + 1,
-			 ar->npages);
+		snprintf(sub, sizeof sub, "Page %d of %zu", H->page + 1, ar->npages);
 	} else {
 		home_status(H, title, sizeof title, sub, sizeof sub);
 	}
@@ -378,6 +412,14 @@ static double paint_header(void)
 	double ry = PAD_TOP + hd + 8;
 	ui_hline(&G, PAD_X, ry, H->W - 2 * PAD_X, v->headRuleW, v->headRuleC, 0);
 	region_add((struct rect){ 0, 0, H->W, ry + v->headRuleW }, R_HEADER, -1);
+	if (ar) {
+		/* the bar under the header: Add widget, Remove, Turned, and the notice */
+		region_add((struct rect){ 0, ry + v->headRuleW, H->W, bar_band_h() }, R_HINT, -1);
+		char nb[200];
+		const char *notice = other_notice(nb, sizeof nb);
+		ui_flex_footbar(&LG, &LK, &WORDS, &ar->a, H->W, ry + v->headRuleW, notice, NULL, 0, &SINK);
+		ui_flex_footbar(&G, &LK, &WORDS, &ar->a, H->W, ry + v->headRuleW, notice, NULL, 0, NULL);
+	}
 	return ry + v->headRuleW;
 }
 
@@ -755,12 +797,12 @@ static int item_options(const void *item, void *ud)
 	return ci >= 0 && card_has_settings(H, &H->cards[ci]);
 }
 
-static UiFlexWords WORDS;
 
 static void words_setup(void)
 {
 	WORDS = ui_flex_words_default;
 	WORDS.add = "Add widget";
+	WORDS.note_idle = "";
 	WORDS.empty = "This page is empty: Add widget puts the first one here.";
 	WORDS.fit_sub = "Every widget keeps its smallest size, so this page can\xe2\x80\x99t be kept like this: remove a widget or put two side by side.";
 	
@@ -853,53 +895,6 @@ static void foot_sq(struct rect r, const char *icon_path, const char *label, boo
 		ui_text(&G, &f, label, r.x + r.w / 2, r.y + (r.h - text_h(&f)) / 2, 1, 0, fg, NULL);
 	}
 	hit_add(r, act, a, b, NULL, true, rad);
-}
-
-/* the foot: only in Arrange, the page marks, swaps, a new page, and the bar (browse: the marks are in the header) */
-static void paint_foot(struct rect pr)
-{
-	struct arrange *ar = H->arr;
-	double d = touch(), y = pr.y + pr.h + 8;
-	if (!ar) {
-		H->npages = H->conf.npages < 1 ? 1 : (int)H->conf.npages;
-		return; /* browse: the page marks are in the header */
-	}
-	int np = (int)ar->npages;
-	if (np < 1)
-		np = 1;
-	H->npages = np;
-	region_add((struct rect){ 0, y - 4, H->W, H->H - y + 4 }, R_HINT, -1);
-	UiFont cap = fpx(&H->v->dateFont, 12);
-	if (ar) {
-		/* ⇐ PAGE 1 2 3 + ⇒: the swaps move the whole page shown; the marks turn to a page */
-		double marks = np * (d + 6) + d + 6, capw = ui_text_w(&G, &cap, "PAGE", NULL) + 12;
-		double x0 = (H->W - (marks + capw)) / 2;
-		bool can_l = H->page > 0, can_r = H->page + 1 < np;
-		struct rect sl = { PAD_X, y, d, d }, sr = { H->W - PAD_X - d, y, d, d };
-		if (can_l)
-			foot_sq(sl, IC_SWAP_L, NULL, false, false, A_FLEX, HO_PAGE_SWAP, -1);
-		else
-			ui_stroke_rrect(&G, sl.x, sl.y, sl.w, sl.h, 8, 1.5, UI_RULE, 1);
-		if (can_r)
-			foot_sq(sr, IC_SWAP_R, NULL, false, false, A_FLEX, HO_PAGE_SWAP, 1);
-		else
-			ui_stroke_rrect(&G, sr.x, sr.y, sr.w, sr.h, 8, 1.5, UI_RULE, 1);
-		ui_text(&G, &cap, "PAGE", x0 + 6, y + (d - text_h(&cap)) / 2, 0, 0, SUB, NULL);
-		double x = x0 + capw;
-		for (int i = 0; i < np; i++, x += d + 6) {
-			char l[8];
-			snprintf(l, sizeof l, "%d", i + 1);
-			foot_sq((struct rect){ x, y, d, d }, NULL, l, i == H->page, false, A_FLEX, HO_PAGE, i);
-		}
-		foot_sq((struct rect){ x, y, d, d }, IC_PLUS, NULL, false, true, A_FLEX, HO_PAGE_NEW, 0);
-		/* the bar: Add widget, Remove, Turned, and a line of what to do */
-		char nb[200];
-		const char *notice = other_notice(nb, sizeof nb);
-		double by = H->H - ui_flex_bar_h(&LK);
-		ui_flex_footbar(&LG, &LK, &WORDS, &ar->a, H->W, by, notice, NULL, 0, &SINK);
-		ui_flex_footbar(&G, &LK, &WORDS, &ar->a, H->W, by, notice, NULL, 0, NULL);
-		return;
-	}
 }
 
 /* ---- sheets ----------------------------------------------------------------------------- */
@@ -1461,7 +1456,6 @@ void scene_paint(struct home *h, cairo_t *cr)
 		arrange_fit(h); /* every page, upright and turned: Done and the message follow */
 	paint_header();
 	paint_page(pr);
-	paint_foot(pr);
 	if (h->sheet != SHEET_NONE) {
 		for (int i = 0; i < h->nhits; i++)
 			h->hits[i].focus = false;

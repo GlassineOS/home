@@ -482,6 +482,8 @@ static void damage_names(const struct home *h, char *out, size_t n)
 		for (int r = 0; r < h->nregions; r++) {
 			struct rect g = h->regions[r].r;
 			double x0 = g.x * h->S, y0 = g.y * h->S, x1 = (g.x + g.w) * h->S, y1 = (g.y + g.h) * h->S;
+			if (y1 > h->H * h->S)
+				y1 = h->H * h->S; /* a damage rectangle stops at the screen's edge */
 			bool covers = d->x <= x0 + 1 && d->y <= y0 + 1 && d->x + d->w >= x1 - 1 && d->y + d->h >= y1 - 1;
 			bool near = d->x >= x0 - 17 && d->y >= y0 - 17 && d->x + d->w <= x1 + 17 && d->y + d->h <= y1 + 17;
 			if (covers && near && g.w * g.h < area) {
@@ -1135,6 +1137,34 @@ static struct rect hit_rect(const struct home *h, enum act act, int a)
 	return i >= 0 ? h->hits[i].r : (struct rect){ -100, -100, 0, 0 };
 }
 
+/* the page's region (R_PAGE): browse and Arrange lay the page out in the same area */
+static struct rect page_region(const struct home *h)
+{
+	for (int i = 0; i < h->nregions; i++)
+		if (h->regions[i].kind == R_PAGE)
+			return h->regions[i].r;
+	CHECK(false);
+	return (struct rect){ 0, 0, 0, 0 };
+}
+
+static void same_page_area(struct home *h)
+{
+	struct rect b = page_region(h), pr = scene_page_rect(h, h->W, h->H);
+	CHECK(tap(h, A_ARRANGE, -1, NULL));
+	home_paint(h, true);
+	struct rect a = page_region(h);
+	CHECK(a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h);
+	CHECK(h->arr->ox == pr.x && h->arr->oy == pr.y);
+	CHECK(scene_page_rect(h, h->W, h->H).h == pr.h);
+	/* Arrange's controls are in the header and the bar under it, above the page */
+	int sw = find_hit(h, A_FLEX, HO_PAGE_NEW, NULL);
+	CHECK(sw >= 0 && h->hits[sw].r.y + h->hits[sw].r.h <= pr.y);
+	int add = find_hit(h, A_FLEX, UI_FLEX_ADD, NULL);
+	CHECK(add >= 0 && h->hits[add].r.y + h->hits[add].r.h <= pr.y);
+	CHECK(fx(h, HO_CANCEL, -1));
+	home_paint(h, true);
+}
+
 /* one page: no page marks anywhere, and the page gets the foot's room */
 static void one_page_no_marks(struct zygote *z)
 {
@@ -1156,6 +1186,7 @@ static void one_page_no_marks(struct zygote *z)
 	      find_hit(&h, A_PAGE_GOTO, 0, NULL) < 0);
 	struct rect pr = scene_page_rect(&h, h.W, h.H);
 	CHECK(pr.y + pr.h > h.H - 40); /* no foot: the page runs to the bottom margin */
+	same_page_area(&h);
 	home_free(&h);
 }
 
@@ -1177,6 +1208,7 @@ static void touch_targets(struct zygote *z)
 	/* with 2+ pages the page marks are in the header (above the page), none in a foot */
 	CHECK(h.conf.npages >= 2);
 	CHECK(r.y + r.h <= scene_page_rect(&h, h.W, h.H).y);
+	same_page_area(&h);
 	CHECK(find_hit(&h, A_PAGE_GOTO, 0, NULL) >= 0);
 	int page = h.page;
 	press_at(&h, r.x + r.w - 1, r.y + r.h - 1);
