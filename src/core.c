@@ -945,6 +945,9 @@ static void spawn_cmd(const char *cmd, const char *const *args, int nargs)
 		waitpid(p, NULL, 0);
 }
 
+/* the system's settings app: its app id, the name of its desktop entry */
+#define SETTINGS_ID "org.glassine.Settings"
+
 static void launch(struct home *h, const char *id, const char *where, const char *file)
 {
 	const char *args[3] = { id, where, file };
@@ -973,7 +976,7 @@ static void module_action(struct home *h, struct card *c, struct ghm_action a)
 		break;
 	}
 	case GHM_SETTINGS_PAGE:
-		launch(h, "glassine-settings", "new", a.page);
+		launch(h, SETTINGS_ID, "new", a.page);
 		break;
 	case GHM_CHANGED:
 		h->dirty_now = true;
@@ -1139,7 +1142,7 @@ static void do_action(struct home *h, struct card *c, const struct value *a)
 		launch(h, ap->id, "new", file ? file->u.s.p : NULL);
 	} else if (!strcmp(k->u.s.p, "settings")) {
 		const struct value *pg = v_map_get(a, "page");
-		launch(h, "glassine-settings", "new", pg ? pg->u.s.p : NULL);
+		launch(h, SETTINGS_ID, "new", pg ? pg->u.s.p : NULL);
 	} else if (!strcmp(k->u.s.p, "set")) {
 		apply_set(h, (int)(c - h->cards), v_map_get(a, "props"));
 	}
@@ -1219,7 +1222,7 @@ static void activate(struct home *h, const struct hit *t)
 		char page[APP_ID_MAX + 8];
 		snprintf(page, sizeof page, "apps/%s", h->menu_app);
 		h->sheet = SHEET_NONE;
-		launch(h, "glassine-settings", "new", page);
+		launch(h, SETTINGS_ID, "new", page);
 		break;
 	}
 	case A_SET_ROW:

@@ -106,7 +106,7 @@ static void picture(const char *path, int w, int h, int kind)
 static const char CONF[] =
 	"version = 1\n"
 	"favourites = [\"koreader\", \"firefox-esr\", \"org.gnome.TextEditor\", \"foot\", \"org.gnome.Calendar\",\n"
-	"  \"org.gnome.Nautilus\", \"glassine-settings\", \"org.gnome.Software\"]\n"
+	"  \"org.gnome.Nautilus\", \"org.glassine.Settings\", \"org.gnome.Software\"]\n"
 	"[[widget]]\nuuid = \"00000000-0000-4000-8000-000000000001\"\nwidget = \"builtin/reading\"\nsize = \"wide\"\n"
 	"[[widget]]\nuuid = \"00000000-0000-4000-8000-000000000002\"\nwidget = \"system/notes-recent\"\nsize = \"half\"\n"
 	"[[widget]]\nuuid = \"00000000-0000-4000-8000-000000000003\"\nwidget = \"system/calendar-next\"\nsize = \"half\"\n"
@@ -890,7 +890,7 @@ static void commands(struct zygote *z)
 	/* Updates' Review: a Settings page */
 	CHECK(tap(&h, A_WBUTTON, C_UPDATES, NULL));
 	CHECK_INT(log_lines(l, 4), 4);
-	CHECK_STR(l[3], "launch glassine-settings new updates");
+	CHECK_STR(l[3], "launch org.glassine.Settings new updates");
 
 	/* KOReader not installed: Continue shows greyed with "Not installed", and a tap there
 	 * starts nothing; installed again, the button works again */
