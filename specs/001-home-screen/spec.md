@@ -34,8 +34,8 @@ or remove from favourites, and Configure (Settings › Apps › the app: Setting
 ### Scenario 2 – Turn pages (Priority: P1)
 
 **Given** two pages,
-**When** I tap › at the foot (or the mark of page 2),
-**Then** page 2 shows and its mark is the marked one between ‹ and ›. Every page is exactly one screen wide:
+**When** I tap › in the header (or the mark of page 2),
+**Then** page 2 shows and its mark is the marked one between ‹ and › in the header. Every page is exactly one screen wide:
 nothing scrolls, and a page looks the same whichever page I came from. An app widget with more apps than it
 holds pages them in its own header.
 
@@ -92,7 +92,7 @@ later with one partial refresh of that rectangle only; nothing else moves.
 - **FR-001**: Home is pages of widgets. A page is one tree of rows and columns whose leaves are widgets, laid
   out by the shared fluid layout (`GlassineOS/ui` spec 004, FR-001 to FR-006): each widget gets at least its
   smallest size, then grows towards the size it prefers by weight, then what is left goes to the widgets that
-  take it. A page is one screen wide and as high as the screen allows below the header and above the foot; the
+  take it. A page is one screen wide and as high as the screen allows below the header and above the bottom margin; the
   area is the same in browse and in Arrange, and the layout of a page depends on nothing but its tree, the sizes
   its widgets declare and that area (not on which page is shown, nor how it was reached).
 - **FR-002**: A row or column of a page may be the other kind when the screen is turned, so one tree serves
@@ -103,9 +103,14 @@ later with one partial refresh of that rectangle only; nothing else moves.
   their own (`docs/widgets.md`). A page holds at most 32 widgets and a row or column at most 8 children; a new
   widget goes where Arrange puts it (FR-030) or, from the gallery with no selection, at the end of the last
   page, or a new page when that page is full; adding never shrinks others below their least.
-- **FR-004**: The header carries the date and status and Arrange (in Arrange, Cancel and Done). The foot carries
-  ‹ and › to turn to the page before and after and one mark per page, the marked one is the page shown (with
-  one page, only the mark); beneath the marks a line says what a tap on an entry does. When a page's widgets
+- **FR-004**: The header carries the date and status, the page marks, and Arrange. The page marks are ‹ and › to
+  turn to the page before and after and one mark per page, the marked one is the page shown; they show only when
+  there are two pages or more, and with one page the header has no marks. The page is directly under the header and
+  runs to the bottom margin; there is no foot, no reserved band and no help text, in browse or in Arrange. In Arrange
+  the header carries Cancel and Done, Add widget, Remove and Turned as icon buttons, and the page controls (the
+  swap buttons, the marks, a new page; the marks collapse to ‹ 2/3 › when the width is short); a notice ("doesn't
+  fit", an empty page) shows as a small chip over the page's top edge. The page's area is the same in browse and
+  in Arrange. When a page's widgets
   can't all get their smallest size in browse (a smaller window, a larger text size, a widget with a larger
   least than the one added), Home shows the page with every widget at its least, clipped to the page, and says
   so with the message Arrange uses, naming how much is missing.

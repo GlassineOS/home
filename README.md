@@ -55,7 +55,7 @@ on the first commit after the tap.
 - The size of the interface (GlassineOS/shell spec 012): a design px is a logical px, so the window
   is its configured size in design px, drawn at the factor the compositor gives the surface
   (`wp_fractional_scale_v1` with `wp_viewporter`, else the output's whole scale). A page is the
-  window's width and the height between header and foot: a larger interface gives the same
+  window's width and the height between header and the bottom margin: a larger interface gives the same
   widgets less room (a page that no longer fits says so), a smaller one more. Text follows
   `~/.config/glassine/text-size`; the minimums (7 mm tap targets, 2.0/2.8 mm text) use the density of
   the output Home is on, from the session's `$XDG_RUNTIME_DIR/glassine/output-scale` or the size the

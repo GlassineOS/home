@@ -482,6 +482,8 @@ static void damage_names(const struct home *h, char *out, size_t n)
 		for (int r = 0; r < h->nregions; r++) {
 			struct rect g = h->regions[r].r;
 			double x0 = g.x * h->S, y0 = g.y * h->S, x1 = (g.x + g.w) * h->S, y1 = (g.y + g.h) * h->S;
+			if (y1 > h->H * h->S)
+				y1 = h->H * h->S; /* a damage rectangle stops at the screen's edge */
 			bool covers = d->x <= x0 + 1 && d->y <= y0 + 1 && d->x + d->w >= x1 - 1 && d->y + d->h >= y1 - 1;
 			bool near = d->x >= x0 - 17 && d->y >= y0 - 17 && d->x + d->w <= x1 + 17 && d->y + d->h <= y1 + 17;
 			if (covers && near && g.w * g.h < area) {
@@ -1141,6 +1143,66 @@ static struct rect hit_rect(const struct home *h, enum act act, int a)
 	return i >= 0 ? h->hits[i].r : (struct rect){ -100, -100, 0, 0 };
 }
 
+/* the page's region (R_PAGE): browse and Arrange lay the page out in the same area */
+static struct rect page_region(const struct home *h)
+{
+	for (int i = 0; i < h->nregions; i++)
+		if (h->regions[i].kind == R_PAGE)
+			return h->regions[i].r;
+	CHECK(false);
+	return (struct rect){ 0, 0, 0, 0 };
+}
+
+static void same_page_area(struct home *h)
+{
+	struct rect b = page_region(h), pr = scene_page_rect(h, h->W, h->H);
+	for (int i = 0; i < h->nregions; i++)
+		if (h->regions[i].kind == R_HEADER) /* browse: the page is right under the header, no reserved band */
+			CHECK(pr.y - (h->regions[i].r.y + h->regions[i].r.h) <= 12.5);
+	CHECK(tap(h, A_ARRANGE, -1, NULL));
+	home_paint(h, true);
+	struct rect a = page_region(h);
+	CHECK(a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h);
+	CHECK(h->arr->ox == pr.x && h->arr->oy == pr.y);
+	CHECK(scene_page_rect(h, h->W, h->H).h == pr.h);
+	/* Arrange's controls are in the header and the bar under it, above the page */
+	int sw = find_hit(h, A_FLEX, HO_PAGE_NEW, NULL);
+	CHECK(sw >= 0 && h->hits[sw].r.y + h->hits[sw].r.h <= pr.y);
+	int add = find_hit(h, A_FLEX, UI_FLEX_ADD, NULL), rm = find_hit(h, A_FLEX, UI_FLEX_REMOVE, NULL),
+	    tn = find_hit(h, A_FLEX, UI_FLEX_TURN, NULL);
+	CHECK(add >= 0 && h->hits[add].r.y + h->hits[add].r.h <= pr.y);
+	CHECK(rm < 0 || h->hits[rm].r.y + h->hits[rm].r.h <= pr.y); /* no hit while nothing is selected */
+	CHECK(tn >= 0 && h->hits[tn].r.y + h->hits[tn].r.h <= pr.y);
+	CHECK(h->hits[add].r.h >= TOUCH_MIN - 0.5 && h->hits[add].r.w >= TOUCH_MIN - 0.5);
+	CHECK(fx(h, HO_CANCEL, -1));
+	home_paint(h, true);
+}
+
+/* one page: no page marks anywhere, and the page gets the foot's room */
+static void one_page_no_marks(struct zygote *z)
+{
+	char p[2048];
+	setenv("GLASSINE_HOME_VOICE", "white", 1);
+	reset();
+	snprintf(p, sizeof p, "%s/home.conf", T);
+	put(p, "version = 1\nfavourites = [\"koreader\", \"firefox-esr\"]\n"
+	       "[[widget]]\nuuid = \"00000000-0000-4000-8000-000000000004\"\nwidget = \"home/favourites\"\nsize = 2\n");
+	struct home h;
+	struct home_io io = { .commit = on_commit };
+	home_init(&h, z, &io);
+	home_resize(&h, 702, 884, 1);
+	home_appear(&h);
+	loop(&h, true, 0, -1, NULL);
+	home_paint(&h, true);
+	CHECK_INT((int)h.conf.npages, 1);
+	CHECK(find_hit(&h, A_PAGE_NEXT, -1, NULL) < 0 && find_hit(&h, A_PAGE_PREV, -1, NULL) < 0 &&
+	      find_hit(&h, A_PAGE_GOTO, 0, NULL) < 0);
+	struct rect pr = scene_page_rect(&h, h.W, h.H);
+	CHECK(pr.y + pr.h > h.H - 40); /* no foot: the page runs to the bottom margin */
+	same_page_area(&h);
+	home_free(&h);
+}
+
 static void touch_targets(struct zygote *z)
 {
 	setenv("GLASSINE_HOME_VOICE", "white", 1);
@@ -1156,6 +1218,11 @@ static void touch_targets(struct zygote *z)
 	/* the foot's next page is 48 px square, and a press at its corner counts */
 	struct rect r = hit_rect(&h, A_PAGE_NEXT, -1);
 	CHECK(r.h >= TOUCH_MIN - 0.5 && r.w >= TOUCH_MIN - 0.5);
+	/* with 2+ pages the page marks are in the header (above the page), none in a foot */
+	CHECK(h.conf.npages >= 2);
+	CHECK(r.y + r.h <= scene_page_rect(&h, h.W, h.H).y);
+	same_page_area(&h);
+	CHECK(find_hit(&h, A_PAGE_GOTO, 0, NULL) >= 0);
 	int page = h.page;
 	press_at(&h, r.x + r.w - 1, r.y + r.h - 1);
 	CHECK_INT(h.page, page + 1);
@@ -1732,7 +1799,7 @@ static void arrange(struct zygote *z)
 	struct home_io io = { .commit = on_commit };
 	home_init(&h, z, &io);
 	ui_draw_init();
-	home_resize(&h, 702, 884, 1);
+	home_resize(&h, 702, 771, 1); /* tall enough for the same page area the weights below were worked out for */
 	home_appear(&h);
 	loop(&h, true, 0, -1, NULL);
 	home_paint(&h, true);
@@ -2826,6 +2893,7 @@ int main(void)
 	image_limits();
 	frames_busy();
 	touch_targets(&z);
+	one_page_no_marks(&z);
 	sizes(&z);
 	helper_gone(&z2);
 	zygote_stop(&z2);
