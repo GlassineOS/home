@@ -191,9 +191,11 @@ later with one partial refresh of that rectangle only; nothing else moves.
   FR-043; on Cancel the outside one is taken). Hiding Home leaves Arrange open; Home exiting drops it.
 - **FR-032**: Add widget as in Scenario 4; the Add button is icon-only and becomes a check once the widget is on
   Home (except App category, which can be added again). The widget added is part of the copy (FR-031).
-- **FR-033**: A drag follows the finger without moving the layout under it: a marker shows where the widget would
-  land and the page settles once, when the finger lifts (`GlassineOS/ui` spec 004 FR-017). A hold during a drag
-  is not a hold.
+- **FR-033**: The gap between two neighbouring widgets is the handle that resizes them, with nothing selected
+  (`GlassineOS/ui` spec 004 FR-011/FR-012); there are no weight or move buttons, and the tag has the settings
+  control only for a widget that has settings. A drag follows the finger without moving the layout under it: the
+  divider (or, for a widget, a marker where it would land) shows, the page settles once, when the finger lifts
+  (spec 004 FR-017). A hold during a drag is not a hold.
 
 **General**
 - **FR-040**: The layout, each widget's settings and favourites persist across restarts.
@@ -255,7 +257,7 @@ later with one partial refresh of that rectangle only; nothing else moves.
 | Widget format (folder layout, manifest keys incl. the size keys, the seven primitives, actions, the context a script gets, limits) | owned | 1 | this repository, `docs/widgets.md` (written with the implementation) |
 | The home-app rule (show, hide, fill the empty screen) and launching apps | consumed | 1 | `GlassineOS/shell` spec 001 |
 | The voices' drawing library | consumed | 1 | `GlassineOS/ui` |
-| Fluid layout and arranging (`glassine-ui-flex.h`: the layout, the arranging, the chrome; glassine-ui 1.6 or later) | consumed | 1 (`GLASSINE_UI_FLEX_API`) | `GlassineOS/ui` spec 004 |
+| Fluid layout and arranging (`glassine-ui-flex.h`: the layout, the arranging, the chrome; glassine-ui 1.7 or later) | consumed | 2 (`GLASSINE_UI_FLEX_API`) | `GlassineOS/ui` spec 004 |
 | KOReader history and book metadata (read only) | consumed | KOReader's current format | KOReader |
 | The E-ink dithering setting | consumed | as Settings writes it | spec of Settings › E-ink |
 | Places (the user's books folder; a user-level setting Settings can later own) | owned | 1 | this repository, `docs/widgets.md` |
