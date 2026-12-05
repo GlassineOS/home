@@ -26,7 +26,7 @@ CORE_OBJ := $(CORE:%=$(O)/%.o)
 SANDBOX := zygote seccomp run
 SANDBOX_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child.o
 SANDBOX_TEST_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child-hooks.o
-TESTS := value manifest desc sched conf catalog places sandbox module term
+TESTS := value manifest desc sched conf catalog places sandbox module term winsize
 
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
 SCREEN := apps core scene arrange images frames modreg modhost
@@ -127,7 +127,7 @@ $(CURDIR)/$(O)/ui-stage/lib/pkgconfig/glassine-ui.pc:
 	$(MAKE) -s -C "$(UI_DIR)" install O=$(CURDIR)/$(O)/ui-build PREFIX=$(CURDIR)/$(O)/ui-stage >/dev/null
 
 # the program: xdg-shell, fractional-scale and viewporter from wayland-protocols
-PROTOS := stable/xdg-shell/xdg-shell.xml staging/fractional-scale/fractional-scale-v1.xml stable/viewporter/viewporter.xml
+PROTOS := stable/xdg-shell/xdg-shell.xml staging/fractional-scale/fractional-scale-v1.xml stable/viewporter/viewporter.xml unstable/xdg-output/xdg-output-unstable-v1.xml
 PROTO_NAMES := $(basename $(notdir $(PROTOS)))
 PROTO_H := $(PROTO_NAMES:%=$(O)/proto/%-client-protocol.h)
 PROTO_C := $(PROTO_NAMES:%=$(O)/proto/%-protocol.c)
