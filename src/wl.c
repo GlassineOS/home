@@ -33,9 +33,11 @@
 
 #include "home.h"
 #include "term.h"
+#include "winsize.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "glassine-ink-v1-client-protocol.h"
 
 struct buffer {
@@ -50,7 +52,9 @@ struct out {
 	struct wl_output *o;
 	uint32_t id;
 	char name[64], make[64], model[64];
-	int mode_w, mode_h, mm_w, mm_h, scale;
+	int mode_w, mode_h, mm_w, mm_h, scale, transform;
+	struct zxdg_output_v1 *xo;
+	int lw, lh;              /* xdg-output's logical size (0: not said) */
 };
 #define MAX_OUTS 8
 
@@ -67,6 +71,7 @@ static struct {
 	struct wp_fractional_scale_manager_v1 *fsman;
 	struct wp_viewporter *vpr;
 	struct wp_viewport *vp;
+	struct zxdg_output_manager_v1 *xom;
 	uint32_t frac;
 	struct wl_surface *surf;
 	struct glassine_ink_manager_v1 *inkman;
@@ -225,13 +230,31 @@ static bool fractional(double S)
 	return W.vp && fabs(S - lround(S)) > 1e-9;
 }
 
+/* The size of the frame in design px: the configured one, per axis, else the logical size of
+ * the output the surface is on (before it has entered one, the first output that said its
+ * mode: the surface is not on any output until it has a buffer), else the last resort. */
+static void frame_size(double S, int *w, int *h)
+{
+	int ow = 0, oh = 0;
+	int i = W.on;
+	for (int k = 0; i < 0 && k < W.nouts; k++)
+		if (W.outs[k].mode_w > 0 || W.outs[k].lw > 0)
+			i = k;
+	if (i >= 0) {
+		const struct out *o = &W.outs[i];
+		win_output_logical(o->lw, o->lh, o->mode_w, o->mode_h, o->transform, S, &ow, &oh);
+	}
+	win_size(W.cw, W.ch, ow, oh, w, h);
+}
+
 /* The window is the configured size in design px; the canvas that times the factor in device
  * px, shown at the configured size: through the viewport at a fractional factor, else at a
  * whole buffer scale (byte for byte what a whole scale always gave). */
 static void apply_size(void)
 {
-	int lw = W.cw ? W.cw : 702, lh = W.ch ? W.ch : 884;
 	double S = scale();
+	int lw, lh;
+	frame_size(S, &lw, &lh);
 	if (fractional(S)) {
 		wl_surface_set_buffer_scale(W.surf, 1);
 		wp_viewport_set_destination(W.vp, lw, lh);
@@ -498,6 +521,7 @@ static void o_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32
 	struct out *u = d;
 	u->mm_w = pw;
 	u->mm_h = ph;
+	u->transform = tr;
 	snprintf(u->make, sizeof u->make, "%s", mk ? mk : "");
 	snprintf(u->model, sizeof u->model, "%s", md ? md : "");
 }
@@ -529,6 +553,34 @@ static void o_name(void *d, struct wl_output *o, const char *n)
 	snprintf(u->name, sizeof u->name, "%s", n ? n : "");
 }
 static void o_desc(void *d, struct wl_output *o, const char *n) {}
+static void xo_pos(void *d, struct zxdg_output_v1 *x, int32_t px, int32_t py) {}
+static void xo_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h)
+{
+	struct out *u = d;
+	u->lw = w;
+	u->lh = h;
+	if (W.surf && W.configured && !W.cw && !W.ch) {
+		apply_size();
+		W.h->dirty_now = true;
+	}
+}
+static void xo_done(void *d, struct zxdg_output_v1 *x) {}
+static void xo_name(void *d, struct zxdg_output_v1 *x, const char *n) {}
+static void xo_desc(void *d, struct zxdg_output_v1 *x, const char *n) {}
+static const struct zxdg_output_v1_listener xo_listener = { xo_pos, xo_size, xo_done, xo_name, xo_desc };
+
+/* the logical size of every output that has none yet (the manager may come after the outputs) */
+static void xdg_outputs(void)
+{
+	if (!W.xom)
+		return;
+	for (int i = 0; i < W.nouts; i++)
+		if (!W.outs[i].xo) {
+			W.outs[i].xo = zxdg_output_manager_v1_get_xdg_output(W.xom, W.outs[i].o);
+			zxdg_output_v1_add_listener(W.outs[i].xo, &xo_listener, &W.outs[i]);
+		}
+}
+
 static const struct wl_output_listener out_listener = {
 	.geometry = o_geometry, .mode = o_mode, .done = o_done, .scale = o_scale, .name = o_name, .description = o_desc,
 };
@@ -587,7 +639,10 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 		u->scale = 1;
 		u->o = wl_registry_bind(r, name, &wl_output_interface, ver < 4 ? ver : 4);
 		wl_output_add_listener(u->o, &out_listener, u);
-	} else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name))
+		xdg_outputs(); /* (an output after the manager) */
+	} else if (!strcmp(iface, zxdg_output_manager_v1_interface.name))
+		W.xom = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, ver < 3 ? ver : 3);
+	else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name))
 		W.fsman = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
 	else if (!strcmp(iface, wp_viewporter_interface.name))
 		W.vpr = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
@@ -601,13 +656,18 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name)
 				wl_output_release(W.outs[i].o);
 			else
 				wl_output_destroy(W.outs[i].o);
+			if (W.outs[i].xo)
+				zxdg_output_v1_destroy(W.outs[i].xo);
 			W.outs[i] = W.outs[--W.nouts];
 			if (W.on == i)
 				W.on = -1;
 			else if (W.on == W.nouts)
 				W.on = i;
-			if (i < W.nouts)
+			if (i < W.nouts) {
 				wl_output_set_user_data(W.outs[i].o, &W.outs[i]);
+				if (W.outs[i].xo)
+					zxdg_output_v1_set_user_data(W.outs[i].xo, &W.outs[i]);
+			}
 			return;
 		}
 }
@@ -630,6 +690,7 @@ int home_wayland_main(struct zygote *z)
 	struct wl_registry *reg = wl_display_get_registry(W.d);
 	wl_registry_add_listener(reg, &reg_listener, NULL);
 	wl_display_roundtrip(W.d);
+	xdg_outputs(); /* the outputs' logical sizes, for a first frame the configure leaves open */
 	wl_display_roundtrip(W.d);
 	if (!W.comp || !W.shm || !W.wm) {
 		fprintf(stderr, "glassine-home: the compositor lacks wl_compositor, wl_shm or xdg_wm_base\n");
