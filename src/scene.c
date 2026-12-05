@@ -282,9 +282,11 @@ static double header_h(void)
 	return tap(grow(grow(HEAD_H, &v->headFont), &df));
 }
 
-/* below the page: the foot's row (marks, ‹ ›) and Arrange's bar */
-static double foot_h(void)
+/* below the page: in browse only a margin (the page marks are in the header); in Arrange the marks' row and the bar */
+static double foot_h(const struct home *h)
 {
+	if (!h->arr)
+		return 12;
 	return 8 + touch() + 4 + (touch() + 17);
 }
 
@@ -298,7 +300,7 @@ struct rect scene_page_rect(const struct home *h, int W, int Hh)
 	double save = TAP;
 	TAP = tp;
 	double top = PAD_TOP + header_h() + 8 + h->v->headRuleW + 12;
-	double bottom = foot_h();
+	double bottom = foot_h(h);
 	TAP = save;
 	H = sv;
 	return (struct rect){ PAD_X, top, W - 2 * PAD_X, Hh - top - bottom };
@@ -319,6 +321,34 @@ double scene_card_chrome(const struct home *h, const struct card *c)
 	return 16 + hh + 6;
 }
 
+/* ‹ 1 2 3 › right-aligned at xr in the header; nothing with fewer than two pages. Returns the width taken (with its gap). */
+static void foot_sq(struct rect r, const char *icon_path, const char *label, bool here, bool dashed, enum act act, int a,
+		    int b);
+static double header_pager(double xr, double by)
+{
+	int np = (int)H->conf.npages;
+	H->npages = np < 1 ? 1 : np;
+	if (np < 2)
+		return 0;
+	double d = touch(), total = np * (d + 6) - 6 + 2 * (d + 6), x = xr - total;
+	double x0 = x;
+	if (H->page > 0)
+		foot_sq((struct rect){ x, by, d, d }, IC_CHEV_L, NULL, false, false, A_PAGE_PREV, -1, 0);
+	else
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+	x += d + 6;
+	for (int i = 0; i < np; i++, x += d + 6) {
+		char l[8];
+		snprintf(l, sizeof l, "%d", i + 1);
+		foot_sq((struct rect){ x, by, d, d }, NULL, l, i == H->page, false, A_PAGE_GOTO, i, 0);
+	}
+	if (H->page + 1 < np)
+		foot_sq((struct rect){ x, by, d, d }, IC_CHEV_R, NULL, false, false, A_PAGE_NEXT, -1, 0);
+	else
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+	return xr - x0 + 12;
+}
+
 static double paint_header(void)
 {
 	const UiVoice *v = H->v;
@@ -332,6 +362,7 @@ static double paint_header(void)
 		xr -= fbtn(xr, by, "Cancel", NULL, 3, HO_CANCEL, 0, 2) + 12;
 	} else {
 		xr -= fbtn(xr, by, "Arrange", IC_APP, 0, HO_ARRANGE, 0, 2) + 12;
+		xr -= header_pager(xr, by);
 	}
 	char title[96], sub[160];
 	if (ar) {
@@ -824,12 +855,16 @@ static void foot_sq(struct rect r, const char *icon_path, const char *label, boo
 	hit_add(r, act, a, b, NULL, true, rad);
 }
 
-/* the foot: the marks of the pages and ‹ ›; in Arrange the page swaps and a new page, and the bar */
+/* the foot: only in Arrange, the page marks, swaps, a new page, and the bar (browse: the marks are in the header) */
 static void paint_foot(struct rect pr)
 {
 	struct arrange *ar = H->arr;
 	double d = touch(), y = pr.y + pr.h + 8;
-	int np = ar ? (int)ar->npages : (int)H->conf.npages;
+	if (!ar) {
+		H->npages = H->conf.npages < 1 ? 1 : (int)H->conf.npages;
+		return; /* browse: the page marks are in the header */
+	}
+	int np = (int)ar->npages;
 	if (np < 1)
 		np = 1;
 	H->npages = np;
@@ -865,30 +900,6 @@ static void paint_foot(struct rect pr)
 		ui_flex_footbar(&G, &LK, &WORDS, &ar->a, H->W, by, notice, NULL, 0, NULL);
 		return;
 	}
-	/* ‹ 1 2 3 › centred; with one page, only its mark */
-	double marks = np * (d + 6) - 6, total = np > 1 ? marks + 2 * (d + 10) : marks, x = (H->W - total) / 2;
-	if (np > 1) {
-		if (H->page > 0)
-			foot_sq((struct rect){ x, y, d, d }, IC_CHEV_L, NULL, false, false, A_PAGE_PREV, -1, 0);
-		else
-			ui_stroke_rrect(&G, x, y, d, d, 8, 1.5, UI_RULE, 1);
-		x += d + 10;
-	}
-	for (int i = 0; i < np; i++, x += d + 6) {
-		char l[8];
-		snprintf(l, sizeof l, "%d", i + 1);
-		foot_sq((struct rect){ x, y, d, d }, NULL, l, i == H->page, false, A_PAGE_GOTO, i, 0);
-	}
-	if (np > 1) {
-		x += 4;
-		if (H->page + 1 < np)
-			foot_sq((struct rect){ x, y, d, d }, IC_CHEV_R, NULL, false, false, A_PAGE_NEXT, -1, 0);
-		else
-			ui_stroke_rrect(&G, x, y, d, d, 8, 1.5, UI_RULE, 1);
-	}
-	UiFont hf = fpx(&H->v->dateFont, 12.5);
-	ui_text(&G, &hf, "Tap an app to open it on a new screen \xc2\xb7 hold for more \xc2\xb7 pages are one screen wide", H->W / 2.0,
-		y + d + 6, 1, H->W - 2 * PAD_X, SUB, NULL);
 }
 
 /* ---- sheets ----------------------------------------------------------------------------- */

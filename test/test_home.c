@@ -1135,6 +1135,30 @@ static struct rect hit_rect(const struct home *h, enum act act, int a)
 	return i >= 0 ? h->hits[i].r : (struct rect){ -100, -100, 0, 0 };
 }
 
+/* one page: no page marks anywhere, and the page gets the foot's room */
+static void one_page_no_marks(struct zygote *z)
+{
+	char p[2048];
+	setenv("GLASSINE_HOME_VOICE", "white", 1);
+	reset();
+	snprintf(p, sizeof p, "%s/home.conf", T);
+	put(p, "version = 1\nfavourites = [\"koreader\", \"firefox-esr\"]\n"
+	       "[[widget]]\nuuid = \"00000000-0000-4000-8000-000000000004\"\nwidget = \"home/favourites\"\nsize = 2\n");
+	struct home h;
+	struct home_io io = { .commit = on_commit };
+	home_init(&h, z, &io);
+	home_resize(&h, 702, 884, 1);
+	home_appear(&h);
+	loop(&h, true, 0, -1, NULL);
+	home_paint(&h, true);
+	CHECK_INT((int)h.conf.npages, 1);
+	CHECK(find_hit(&h, A_PAGE_NEXT, -1, NULL) < 0 && find_hit(&h, A_PAGE_PREV, -1, NULL) < 0 &&
+	      find_hit(&h, A_PAGE_GOTO, 0, NULL) < 0);
+	struct rect pr = scene_page_rect(&h, h.W, h.H);
+	CHECK(pr.y + pr.h > h.H - 40); /* no foot: the page runs to the bottom margin */
+	home_free(&h);
+}
+
 static void touch_targets(struct zygote *z)
 {
 	setenv("GLASSINE_HOME_VOICE", "white", 1);
@@ -1150,6 +1174,10 @@ static void touch_targets(struct zygote *z)
 	/* the foot's next page is 48 px square, and a press at its corner counts */
 	struct rect r = hit_rect(&h, A_PAGE_NEXT, -1);
 	CHECK(r.h >= TOUCH_MIN - 0.5 && r.w >= TOUCH_MIN - 0.5);
+	/* with 2+ pages the page marks are in the header (above the page), none in a foot */
+	CHECK(h.conf.npages >= 2);
+	CHECK(r.y + r.h <= scene_page_rect(&h, h.W, h.H).y);
+	CHECK(find_hit(&h, A_PAGE_GOTO, 0, NULL) >= 0);
 	int page = h.page;
 	press_at(&h, r.x + r.w - 1, r.y + r.h - 1);
 	CHECK_INT(h.page, page + 1);
@@ -2820,6 +2848,7 @@ int main(void)
 	image_limits();
 	frames_busy();
 	touch_targets(&z);
+	one_page_no_marks(&z);
 	sizes(&z);
 	helper_gone(&z2);
 	zygote_stop(&z2);
