@@ -947,6 +947,12 @@ static void commands(struct zygote *z)
 	CHECK_INT(log_lines(l, 6), 6);
 	CHECK_STR(l[5], "hide");
 
+	/* the menu's Configure: Settings on the app's page, "app:" and its desktop id */
+	CHECK(hold(&h, A_APP, -1, "org.gnome.Calendar"));
+	CHECK(tap(&h, A_MENU_CONF, -1, NULL));
+	CHECK_INT(log_lines(l, 7), 7);
+	CHECK_STR(l[6], "launch org.glassine.Settings new app:org.gnome.Calendar");
+
 	/* a removed favourite (the menu's toggle) is saved in the layout file */
 	CHECK(hold(&h, A_APP, -1, "foot"));
 	CHECK(tap(&h, A_MENU_FAV, -1, NULL));

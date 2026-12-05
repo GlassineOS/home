@@ -49,7 +49,7 @@ on the first commit after the tap.
 ### How the screen behaves
 
 - Opens apps only through `glassine-shell launch DESKTOP-ID new|here` (a tap: new; the app menu's
-  "Open on this screen": here). A widget's file or a Settings page goes as a third word; the shell
+  "Open on this screen": here). A widget's file or a Settings page goes as a third word (the app menu's Configure: `app:DESKTOP-ID`); the shell
   doesn't take it yet. Hides itself only with `glassine-swayd home hide` (Escape). Both commands
   can be replaced through the environment (`src/cli/home.c` lists it).
 - The size of the interface (GlassineOS/shell spec 012): a design px is a logical px, so the window

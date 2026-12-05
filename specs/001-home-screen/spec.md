@@ -29,7 +29,7 @@ FR-030, FR-031, FR-040). Home is one app that fills that role; any other app may
 **Then** it opens on a new screen (or fills the empty screen Home sits on) and Home hides.
 **When** I hold it instead,
 **Then** the app menu offers Open on a new screen, Open on this screen (not with four windows there), Add to
-or remove from favourites, and Configure (Settings › Apps › the app).
+or remove from favourites, and Configure (Settings › Apps › the app: Settings opens on the page `app:` and the app's desktop id, FR-045 of the shell's spec).
 
 ### Scenario 2 – Turn pages (Priority: P1)
 

@@ -1220,7 +1220,7 @@ static void activate(struct home *h, const struct hit *t)
 		break;
 	case A_MENU_CONF: {
 		char page[APP_ID_MAX + 8];
-		snprintf(page, sizeof page, "apps/%s", h->menu_app);
+		snprintf(page, sizeof page, "app:%s", h->menu_app);
 		h->sheet = SHEET_NONE;
 		launch(h, SETTINGS_ID, "new", page);
 		break;
