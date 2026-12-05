@@ -1150,6 +1150,9 @@ static struct rect page_region(const struct home *h)
 static void same_page_area(struct home *h)
 {
 	struct rect b = page_region(h), pr = scene_page_rect(h, h->W, h->H);
+	for (int i = 0; i < h->nregions; i++)
+		if (h->regions[i].kind == R_HEADER) /* browse: the page is right under the header, no reserved band */
+			CHECK(pr.y - (h->regions[i].r.y + h->regions[i].r.h) <= 12.5);
 	CHECK(tap(h, A_ARRANGE, -1, NULL));
 	home_paint(h, true);
 	struct rect a = page_region(h);
@@ -1159,8 +1162,12 @@ static void same_page_area(struct home *h)
 	/* Arrange's controls are in the header and the bar under it, above the page */
 	int sw = find_hit(h, A_FLEX, HO_PAGE_NEW, NULL);
 	CHECK(sw >= 0 && h->hits[sw].r.y + h->hits[sw].r.h <= pr.y);
-	int add = find_hit(h, A_FLEX, UI_FLEX_ADD, NULL);
+	int add = find_hit(h, A_FLEX, UI_FLEX_ADD, NULL), rm = find_hit(h, A_FLEX, UI_FLEX_REMOVE, NULL),
+	    tn = find_hit(h, A_FLEX, UI_FLEX_TURN, NULL);
 	CHECK(add >= 0 && h->hits[add].r.y + h->hits[add].r.h <= pr.y);
+	CHECK(rm < 0 || h->hits[rm].r.y + h->hits[rm].r.h <= pr.y); /* no hit while nothing is selected */
+	CHECK(tn >= 0 && h->hits[tn].r.y + h->hits[tn].r.h <= pr.y);
+	CHECK(h->hits[add].r.h >= TOUCH_MIN - 0.5 && h->hits[add].r.w >= TOUCH_MIN - 0.5);
 	CHECK(fx(h, HO_CANCEL, -1));
 	home_paint(h, true);
 }
@@ -1786,7 +1793,7 @@ static void arrange(struct zygote *z)
 	struct home_io io = { .commit = on_commit };
 	home_init(&h, z, &io);
 	ui_draw_init();
-	home_resize(&h, 702, 884, 1);
+	home_resize(&h, 702, 771, 1); /* tall enough for the same page area the weights below were worked out for */
 	home_appear(&h);
 	loop(&h, true, 0, -1, NULL);
 	home_paint(&h, true);

@@ -105,10 +105,12 @@ later with one partial refresh of that rectangle only; nothing else moves.
   page, or a new page when that page is full; adding never shrinks others below their least.
 - **FR-004**: The header carries the date and status, the page marks, and Arrange. The page marks are ‹ and › to
   turn to the page before and after and one mark per page, the marked one is the page shown; they show only when
-  there are two pages or more, and with one page the header has no marks. In Arrange the header carries Cancel and
-  Done and the page controls (the swap buttons, the marks, a new page), and a bar directly under it carries Add
-  widget, Remove, Turned and the notice. Nothing is below the page but the bottom margin, and no help text is on the
-  screen in browse or in Arrange. The page's area is the same in browse and in Arrange. When a page's widgets
+  there are two pages or more, and with one page the header has no marks. The page is directly under the header and
+  runs to the bottom margin; there is no foot, no reserved band and no help text, in browse or in Arrange. In Arrange
+  the header carries Cancel and Done, Add widget, Remove and Turned as icon buttons, and the page controls (the
+  swap buttons, the marks, a new page; the marks collapse to ‹ 2/3 › when the width is short); a notice ("doesn't
+  fit", an empty page) shows as a small chip over the page's top edge. The page's area is the same in browse and
+  in Arrange. When a page's widgets
   can't all get their smallest size in browse (a smaller window, a larger text size, a widget with a larger
   least than the one added), Home shows the page with every widget at its least, clipped to the page, and says
   so with the message Arrange uses, naming how much is missing.

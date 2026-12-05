@@ -272,6 +272,8 @@ static double fbtn(double x, double y, const char *label, const char *icon, int 
 #define IC_SWAP_L "M20 12H5 M10 6l-6 6 6 6"
 #define IC_SWAP_R "M4 12h15 M14 6l6 6-6 6"
 #define IC_PLUS "M12 5v14 M5 12h14"
+#define IC_TRASH_P "M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13"
+#define IC_ROTATE_P "M5 12a7 7 0 107-7 M5 4v5h5"
 #define IC_CHECK "M5 13l4 4 10-10"
 
 /* ---- the geometry of the page -------------------------------------------------------------- */
@@ -283,16 +285,10 @@ static double header_h(void)
 	return tap(grow(grow(HEAD_H, &v->headFont), &df));
 }
 
-/* below the page: only a margin. Arrange's controls are in the header and the bar under it, so the page is the same in browse and Arrange */
+/* below the page: only a margin. Arrange's controls are in the header, so the page is the same in browse and Arrange */
 static double foot_h(const struct home *h)
 {
 	return 12;
-}
-
-/* the band under the header that Arrange's bar (Add widget, Remove, Turned, the notice) fills; browse leaves it empty */
-static double bar_band_h(void)
-{
-	return touch() + 17;
 }
 
 struct rect scene_page_rect(const struct home *h, int W, int Hh)
@@ -304,7 +300,7 @@ struct rect scene_page_rect(const struct home *h, int W, int Hh)
 	double tp = ui_min_tap();
 	double save = TAP;
 	TAP = tp;
-	double top = PAD_TOP + header_h() + 8 + h->v->headRuleW + bar_band_h() + 12;
+	double top = PAD_TOP + header_h() + 8 + h->v->headRuleW + 12;
 	double bottom = foot_h(h);
 	TAP = save;
 	H = sv;
@@ -355,24 +351,45 @@ static double header_pager(double xr, double by)
 	return xr - x0 + 12;
 }
 
-/* Arrange's page controls in the header: swap with the page before, the marks, a new page, swap with the page after */
-static double arrange_pager(double xr, double by)
+/* Arrange's page controls in the header: swap with the page before, the marks, a new page, swap with the page after.
+ * room is the width they may take: when the marks don't fit they collapse to ‹ 2/3 › */
+static double arrange_pager(double xr, double by, double room)
 {
 	struct arrange *ar = H->arr;
 	int np = (int)ar->npages;
 	if (np < 1)
 		np = 1;
 	H->npages = np;
-	double d = touch(), total = (np + 3) * (d + 6) - 6, x = xr - total, x0 = x;
+	double d = touch(), full = (np + 3) * (d + 6) - 6;
+	bool collapsed = full > room;
+	double total = collapsed ? 5 * (d + 6) + 60 : full, x = xr - total, x0 = x;
 	if (H->page > 0)
 		foot_sq((struct rect){ x, by, d, d }, IC_SWAP_L, NULL, false, false, A_FLEX, HO_PAGE_SWAP, -1);
 	else
 		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
 	x += d + 6;
-	for (int i = 0; i < np; i++, x += d + 6) {
-		char l[8];
-		snprintf(l, sizeof l, "%d", i + 1);
-		foot_sq((struct rect){ x, by, d, d }, NULL, l, i == H->page, false, A_FLEX, HO_PAGE, i);
+	if (collapsed) {
+		if (H->page > 0)
+			foot_sq((struct rect){ x, by, d, d }, IC_CHEV_L, NULL, false, false, A_FLEX, HO_PAGE, H->page - 1);
+		else
+			ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+		x += d + 6;
+		char l[24];
+		snprintf(l, sizeof l, "%d/%d", H->page + 1, np);
+		UiFont f = fpx(&H->v->pageFont, 15);
+		ui_text(&G, &f, l, x + 24, by + (d - text_h(&f)) / 2, 1, 0, INK, NULL);
+		x += 48;
+		if (H->page + 1 < np)
+			foot_sq((struct rect){ x, by, d, d }, IC_CHEV_R, NULL, false, false, A_FLEX, HO_PAGE, H->page + 1);
+		else
+			ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+		x += d + 6;
+	} else {
+		for (int i = 0; i < np; i++, x += d + 6) {
+			char l[8];
+			snprintf(l, sizeof l, "%d", i + 1);
+			foot_sq((struct rect){ x, by, d, d }, NULL, l, i == H->page, false, A_FLEX, HO_PAGE, i);
+		}
 	}
 	foot_sq((struct rect){ x, by, d, d }, IC_PLUS, NULL, false, true, A_FLEX, HO_PAGE_NEW, 0);
 	x += d + 6;
@@ -394,7 +411,11 @@ static double paint_header(void)
 		/* Done applies, Cancel asks first when something changed (FR-031); Done is off while it doesn't fit */
 		xr -= fbtn(xr, by, "Done", IC_CHECK, ar->bad_page >= 0 ? 2 : 1, HO_DONE, 0, 2) + 8;
 		xr -= fbtn(xr, by, "Cancel", NULL, 3, HO_CANCEL, 0, 2) + 12;
-		xr -= arrange_pager(xr, by);
+		/* Turned, Remove and Add widget as icon buttons (what they do is their name for a screen reader / the tooltip) */
+		xr -= fbtn(xr, by, "", IC_ROTATE_P, 0, UI_FLEX_TURN, 0, 2) + 8;
+		xr -= fbtn(xr, by, "", IC_TRASH_P, ar->a.sel ? 0 : 2, UI_FLEX_REMOVE, 0, 2) + 8;
+		xr -= fbtn(xr, by, "", IC_PLUS, 0, UI_FLEX_ADD, 0, 2) + 12;
+		xr -= arrange_pager(xr, by, xr - PAD_X - 150);
 	} else {
 		xr -= fbtn(xr, by, "Arrange", IC_APP, 0, HO_ARRANGE, 0, 2) + 12;
 		xr -= header_pager(xr, by);
@@ -407,20 +428,35 @@ static double paint_header(void)
 		home_status(H, title, sizeof title, sub, sizeof sub);
 	}
 	double h1 = text_h(&v->headFont), h2 = text_h(&df), top = cy - (h1 + 2 + h2) / 2, mw = xr - PAD_X;
-	ui_text(&G, &v->headFont, title, PAD_X, top, 0, mw, INK, NULL);
-	ui_text(&G, &df, sub, PAD_X, top + h1 + 2, 0, mw, SUB, NULL);
+	if (mw > 90) {
+		ui_text(&G, &v->headFont, title, PAD_X, top, 0, mw, INK, NULL);
+		ui_text(&G, &df, sub, PAD_X, top + h1 + 2, 0, mw, SUB, NULL);
+	}
 	double ry = PAD_TOP + hd + 8;
 	ui_hline(&G, PAD_X, ry, H->W - 2 * PAD_X, v->headRuleW, v->headRuleC, 0);
 	region_add((struct rect){ 0, 0, H->W, ry + v->headRuleW }, R_HEADER, -1);
-	if (ar) {
-		/* the bar under the header: Add widget, Remove, Turned, and the notice */
-		region_add((struct rect){ 0, ry + v->headRuleW, H->W, bar_band_h() }, R_HINT, -1);
-		char nb[200];
-		const char *notice = other_notice(nb, sizeof nb);
-		ui_flex_footbar(&LG, &LK, &WORDS, &ar->a, H->W, ry + v->headRuleW, notice, NULL, 0, &SINK);
-		ui_flex_footbar(&G, &LK, &WORDS, &ar->a, H->W, ry + v->headRuleW, notice, NULL, 0, NULL);
-	}
 	return ry + v->headRuleW;
+}
+
+/* Arrange's notice ("doesn't fit", ...) as a small chip over the page's top edge */
+static void paint_notice_chip(struct rect pr)
+{
+	struct arrange *ar = H->arr;
+	if (!ar)
+		return;
+	char nb[200];
+	const char *n = other_notice(nb, sizeof nb);
+	if (!n || !n[0])
+		return;
+	UiFont f = fpx(&H->v->dateFont, 13);
+	double w = ui_text_w(&G, &f, n, NULL) + 24, maxw = pr.w - 16;
+	if (w > maxw)
+		w = maxw;
+	double h = text_h(&f) + 12, x = pr.x + (pr.w - w) / 2, y = pr.y + 4;
+	ui_rrect(&G, x, y, w, h, h / 2, PAPER);
+	ui_stroke_rrect(&G, x, y, w, h, h / 2, 1.5, INK, 0);
+	ui_text(&G, &f, n, x + 12, y + 6, 0, w - 24, INK, NULL);
+	region_add((struct rect){ x, y, w, h }, R_HINT, -1);
 }
 
 /* ---- image slots ----------------------------------------------------------------------- */
@@ -1456,6 +1492,7 @@ void scene_paint(struct home *h, cairo_t *cr)
 		arrange_fit(h); /* every page, upright and turned: Done and the message follow */
 	paint_header();
 	paint_page(pr);
+	paint_notice_chip(pr);
 	if (h->sheet != SHEET_NONE) {
 		for (int i = 0; i < h->nhits; i++)
 			h->hits[i].focus = false;
