@@ -120,11 +120,17 @@ static void icon_button(struct rect r, const char *icon, double px, ui_col fg, b
 		hit_add(r, act, a, b, NULL, true, btn_r());
 }
 
+/* how an edge is drawn: solid, or by hand in the voice whose cards are (ui_stroke_rrect's) */
+static int edge_style(void)
+{
+	return H->v->card.dashed == 2 ? 2 : 0;
+}
+
 /* an outlined control (Arrange's card buttons: 1.5 px border in the colour, no fill) */
 static void ctl_button(struct rect r, const char *icon, bool enabled, enum act act, int a)
 {
 	ui_col c = enabled ? INK : UI_RULE;
-	ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r() > r.h / 2 ? r.h / 2 : btn_r(), 1.5, c, 0);
+	ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r() > r.h / 2 ? r.h / 2 : btn_r(), 1.5, c, edge_style());
 	ui_icon_material(&G, icon, 20, r.x + r.w / 2, r.y + r.h / 2, c);
 	if (enabled)
 		hit_add(r, act, a, 0, NULL, true, btn_r());
@@ -433,7 +439,7 @@ static double paint_header(void)
 		ui_text(&G, &df, sub, PAD_X, top + h1 + 2, 0, mw, SUB, NULL);
 	}
 	double ry = PAD_TOP + hd + 8;
-	ui_hline(&G, PAD_X, ry, H->W - 2 * PAD_X, v->headRuleW, v->headRuleC, 0);
+	ui_hline(&G, PAD_X, ry, H->W - 2 * PAD_X, v->headRuleW, v->headRuleC, v->headRuleDashed);
 	region_add((struct rect){ 0, 0, H->W, ry + v->headRuleW }, R_HEADER, -1);
 	return ry + v->headRuleW;
 }
@@ -454,7 +460,7 @@ static void paint_notice_chip(struct rect pr)
 		w = maxw;
 	double h = text_h(&f) + 12, x = pr.x + (pr.w - w) / 2, y = pr.y + 4;
 	ui_rrect(&G, x, y, w, h, h / 2, PAPER);
-	ui_stroke_rrect(&G, x, y, w, h, h / 2, 1.5, INK, 0);
+	ui_stroke_rrect(&G, x, y, w, h, h / 2, 1.5, INK, edge_style());
 	ui_text(&G, &f, n, x + 12, y + 6, 0, w - 24, INK, NULL);
 	region_add((struct rect){ x, y, w, h }, R_HINT, -1);
 }
@@ -494,7 +500,7 @@ static void paint_slot(struct card *c, int k, const struct value *it, struct rec
 			cairo_paint(cr);
 			cairo_restore(cr);
 		}
-		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, 4, 1.5, INK, 0);
+		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, 4, 1.5, INK, edge_style());
 		return;
 	}
 	ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, 4, 1.5, SUB, 1);
@@ -708,7 +714,7 @@ static void paint_script(struct card *c, int ci, struct rect in)
 			double bw = cw - (label ? lw + 10 : 0), by = y + (hh - 8) / 2;
 			if (bw > 8) {
 				ui_rrect(&G, cx, by, bw * pm / 1000.0, 8, 4, INK);
-				ui_stroke_rrect(&G, cx, by, bw, 8, 4, 1.5, INK, 0);
+				ui_stroke_rrect(&G, cx, by, bw, 8, 4, 1.5, INK, edge_style());
 			}
 			if (label)
 				ui_text(&G, &nf, label, cx + cw, y + (hh - lh) / 2, 2, 0, INK, NULL);
@@ -794,7 +800,7 @@ static void paint_card(int ci, struct rect r)
 	const UiVoice *v = H->v;
 	struct card *c = &H->cards[ci];
 	region_add(r, R_CARD, ci);
-	UiBox box = { .bg = v->card.bg ? v->card.bg : PAPER, .bw = 1.5, .bc = INK };
+	UiBox box = { .bg = v->card.bg ? v->card.bg : PAPER, .bw = 1.5, .bc = INK, .dashed = edge_style() };
 	for (int i = 0; i < 4; i++)
 		box.r[i] = (float)btn_r();
 	ui_box(&G, r.x, r.y, r.w, r.h, &box);
@@ -903,7 +909,7 @@ static void paint_page(struct rect pr)
 		double th = ui_text_wrap(&G, &bf, t, 0, 0, ww - 54, 2, 1.35, 0), sh = ui_text_wrap(&G, &sf, WORDS.fit_sub, 0, 0, ww - 54, 3, 1.35, 0);
 		double bh = 10 + th + sh + 10;
 		ui_rrect(&G, pr.x, pr.y, ww, bh, btn_r(), PAPER);
-		ui_stroke_rrect(&G, pr.x, pr.y, ww, bh, btn_r(), 2.5, INK, 0);
+		ui_stroke_rrect(&G, pr.x, pr.y, ww, bh, btn_r(), 2.5, INK, edge_style());
 		ui_icon_material(&G, "info", 20, pr.x + 22, pr.y + 20, INK);
 		ui_text_wrap(&G, &bf, t, tx, pr.y + 10, ww - 54, 2, 1.35, INK);
 		ui_text_wrap(&G, &sf, WORDS.fit_sub, tx, pr.y + 10 + th, ww - 54, 3, 1.35, INK);
@@ -921,7 +927,7 @@ static void foot_sq(struct rect r, const char *icon_path, const char *label, boo
 	if (here)
 		ui_rrect(&G, r.x, r.y, r.w, r.h, rad, INK);
 	else
-		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, rad, 1.5, dashed ? SUB : INK, dashed ? 1 : 0);
+		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, rad, 1.5, dashed ? SUB : INK, dashed ? 1 : edge_style());
 	ui_col fg = here ? PAPER : dashed ? SUB : INK;
 	if (icon_path) {
 		if (G.paint)
@@ -974,7 +980,7 @@ static void paint_sheet_row(const struct srow *r, struct rect box, int clamp, co
 	ui_text(&G, &v->titleFont, r->name, box.x + 40, ty, 0, tw, INK, NULL);
 	if (r->sub[0])
 		ui_text_wrap(&G, sf, r->sub, box.x + 40, ty + nh + 2, tw, clamp, 1.35, SUB);
-	ui_hline(&G, box.x, box.y + box.h - v->sepSoftW, box.w, v->sepSoftW, v->sepSoftC, 0);
+	ui_hline(&G, box.x, box.y + box.h - v->sepSoftW, box.w, v->sepSoftW, v->sepSoftC, v->sepSoftDashed);
 	if (r->btn_icon) {
 		struct rect b = sq(box.x + box.w, cy, tb);
 		button_box(b, r->selected);
@@ -1308,7 +1314,7 @@ static void paint_bottom_sheet(void)
 				continue;
 			const struct gtile *g = &tiles[t];
 			struct rect r = { 16 + m * (colw + 8), y, colw, ln->h - 8 };
-			ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r(), g->has ? 3 : 1.5, INK, g->broken ? 1 : 0);
+			ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r(), g->has ? 3 : 1.5, INK, g->broken ? 1 : edge_style());
 			ui_icon_material(&G, g->icon ? g->icon : "widgets", 22, r.x + 22, r.y + 8 + 13, INK);
 			double tx = r.x + 42, tw = r.w - 42 - 10 - d, ty = r.y + 8;
 			ui_text(&G, &nf, g->name, tx, ty, 0, tw, INK, NULL);
@@ -1429,7 +1435,7 @@ static void paint_sheet(void)
 	ui_text(&G, &v->nameFont, title, x + 42, ty, 0, xr - x - 42, INK, NULL);
 	ui_text(&G, &hsf, sub, x + 42, ty + h1 + 2, 0, xr - x - 42, SUB, NULL);
 	y += headh + 8;
-	ui_hline(&G, x, y, inner, v->headRuleW, v->headRuleC, 0);
+	ui_hline(&G, x, y, inner, v->headRuleW, v->headRuleC, v->headRuleDashed);
 	y += v->headRuleW + 10;
 	cairo_save(G.cr);
 	cairo_rectangle(G.cr, s.x, y, s.w, s.y + s.h - 16 - noteh - y);

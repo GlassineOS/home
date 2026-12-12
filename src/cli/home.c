@@ -9,7 +9,7 @@
  *   GLASSINE_HOME_HIDE     the command that hides Home [glassine-swayd home hide]
  *   GLASSINE_HOME_WIDGETS  the built-in widgets [/usr/share/glassine-home/widgets]
  *   GLASSINE_HOME_MODULES  the widget modules, root-owned only [/usr/lib/glassine-home/modules]
- *   GLASSINE_HOME_VOICE    white | editorial | stationery [~/.config/glassine-shell/theme]
+ *   GLASSINE_HOME_VOICE    white | editorial | stationery | scrapbook [~/.config/glassine-shell/theme]
  *   GLASSINE_HOME_SCALE    device px per design px [the surface's fractional scale, else the output's]
  *   GLASSINE_HOME_APPS     the application directories, colon-separated (tests) [the XDG ones]
  *
