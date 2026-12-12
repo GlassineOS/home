@@ -2780,12 +2780,12 @@ static void module_cards(struct zygote *z)
  * target is never under 7 mm; renders home.size-STEP-VOICE-ORIENT.png. */
 static void sizes(struct zygote *z)
 {
-	static const char *const voices[] = { "white", "editorial", "stationery" };
+	static const char *const voices[] = { "white", "editorial", "stationery", "scrapbook" };
 	static const int steps[] = { 80, 90, 100, 120 };
 	const double density = 1404 / 157.0;
 	char tf[1024];
 	CHECK(ui_text_size_file(tf, sizeof tf));
-	for (int v = 0; v < 3; v++)
+	for (int v = 0; v < 4; v++)
 		for (int l = 0; l < 2; l++) {
 			double area_prev = 1e18;
 			for (int k = 0; k < 4; k++) {
@@ -2848,7 +2848,7 @@ static void sizes(struct zygote *z)
 	 * text grow; renders home.text-150-VOICE-portrait.png */
 	sh("mkdir -p \"$(dirname '%s')\"", tf);
 	put(tf, "150\n");
-	for (int v = 0; v < 3; v++) {
+	for (int v = 0; v < 4; v++) {
 		setenv("GLASSINE_HOME_VOICE", voices[v], 1);
 		reset();
 		struct home h;
@@ -2883,8 +2883,8 @@ int main(void)
 		perror("zygote");
 		return 1;
 	}
-	static const char *const voices[] = { "white", "editorial", "stationery" };
-	for (int v = 0; v < 3; v++)
+	static const char *const voices[] = { "white", "editorial", "stationery", "scrapbook" };
+	for (int v = 0; v < 4; v++)
 		for (int l = 0; l < 2; l++)
 			boards(&z, voices[v], l);
 	commands(&z);
