@@ -115,7 +115,7 @@ static void icon_button(struct rect r, const char *icon, double px, ui_col fg, b
 			bool enabled)
 {
 	button_box(r, selected);
-	ui_icon_material(&G, icon, px, r.x + r.w / 2, r.y + r.h / 2, enabled ? fg : UI_RULE);
+	ui_icon_material(&G, icon, px, r.x + r.w / 2, r.y + r.h / 2, enabled ? fg : H->v->rule);
 	if (enabled)
 		hit_add(r, act, a, b, NULL, true, btn_r());
 }
@@ -129,7 +129,7 @@ static int edge_style(void)
 /* an outlined control (Arrange's card buttons: 1.5 px border in the colour, no fill) */
 static void ctl_button(struct rect r, const char *icon, bool enabled, enum act act, int a)
 {
-	ui_col c = enabled ? INK : UI_RULE;
+	ui_col c = enabled ? INK : H->v->rule;
 	ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, btn_r() > r.h / 2 ? r.h / 2 : btn_r(), 1.5, c, edge_style());
 	ui_icon_material(&G, icon, 20, r.x + r.w / 2, r.y + r.h / 2, c);
 	if (enabled)
@@ -267,8 +267,8 @@ static void flex_setup(void)
 /* a button of the library's: its target (layout pass), then its drawing; its width */
 static double fbtn(double x, double y, const char *label, const char *icon, int style, int op, int arg, int align)
 {
-	ui_flex_btn(&LG, &LK, x, y, label, icon, style, INK, PAPER, op, arg, align, &SINK);
-	return ui_flex_btn(&G, &LK, x, y, label, icon, style, INK, PAPER, op, arg, align, NULL);
+	ui_flex_btn(&LG, &LK, x, y, label, icon, style, style == 1 ? H->v->accent : INK, style == 1 ? H->v->onAccent : PAPER, op, arg, align, &SINK);
+	return ui_flex_btn(&G, &LK, x, y, label, icon, style, style == 1 ? H->v->accent : INK, style == 1 ? H->v->onAccent : PAPER, op, arg, align, NULL);
 }
 
 /* the design's icons (home2.js IC), as the library draws icon paths */
@@ -343,7 +343,7 @@ static double header_pager(double xr, double by)
 	if (H->page > 0)
 		foot_sq((struct rect){ x, by, d, d }, IC_CHEV_L, NULL, false, false, A_PAGE_PREV, -1, 0);
 	else
-		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, H->v->rule, 1);
 	x += d + 6;
 	for (int i = 0; i < np; i++, x += d + 6) {
 		char l[8];
@@ -353,7 +353,7 @@ static double header_pager(double xr, double by)
 	if (H->page + 1 < np)
 		foot_sq((struct rect){ x, by, d, d }, IC_CHEV_R, NULL, false, false, A_PAGE_NEXT, -1, 0);
 	else
-		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, H->v->rule, 1);
 	return xr - x0 + 12;
 }
 
@@ -372,13 +372,13 @@ static double arrange_pager(double xr, double by, double room)
 	if (H->page > 0)
 		foot_sq((struct rect){ x, by, d, d }, IC_SWAP_L, NULL, false, false, A_FLEX, HO_PAGE_SWAP, -1);
 	else
-		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, H->v->rule, 1);
 	x += d + 6;
 	if (collapsed) {
 		if (H->page > 0)
 			foot_sq((struct rect){ x, by, d, d }, IC_CHEV_L, NULL, false, false, A_FLEX, HO_PAGE, H->page - 1);
 		else
-			ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+			ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, H->v->rule, 1);
 		x += d + 6;
 		char l[24];
 		snprintf(l, sizeof l, "%d/%d", H->page + 1, np);
@@ -388,7 +388,7 @@ static double arrange_pager(double xr, double by, double room)
 		if (H->page + 1 < np)
 			foot_sq((struct rect){ x, by, d, d }, IC_CHEV_R, NULL, false, false, A_FLEX, HO_PAGE, H->page + 1);
 		else
-			ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+			ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, H->v->rule, 1);
 		x += d + 6;
 	} else {
 		for (int i = 0; i < np; i++, x += d + 6) {
@@ -402,7 +402,7 @@ static double arrange_pager(double xr, double by, double room)
 	if (H->page + 1 < np)
 		foot_sq((struct rect){ x, by, d, d }, IC_SWAP_R, NULL, false, false, A_FLEX, HO_PAGE_SWAP, 1);
 	else
-		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, UI_RULE, 1);
+		ui_stroke_rrect(&G, x, by, d, d, 8, 1.5, H->v->rule, 1);
 	return xr - x0 + 12;
 }
 
@@ -435,8 +435,12 @@ static double paint_header(void)
 	}
 	double h1 = text_h(&v->headFont), h2 = text_h(&df), top = cy - (h1 + 2 + h2) / 2, mw = xr - PAD_X;
 	if (mw > 90) {
-		ui_text(&G, &v->headFont, title, PAD_X, top, 0, mw, INK, NULL);
-		ui_text(&G, &df, sub, PAD_X, top + h1 + 2, 0, mw, SUB, NULL);
+		double tw = ui_text(&G, &v->headFont, title, PAD_X, top, 0, mw, INK, NULL);
+		double sw = ui_text(&G, &df, sub, PAD_X, top + h1 + 2, 0, mw, SUB, NULL), dw, dh;
+		/* a small sticker of the voice's after them where it fits, the page's own (FR-046); none in Arrange */
+		double x = PAD_X + (tw > sw ? tw : sw) + 14;
+		if (!ar && ui_decoration_size(v, UI_ACCENT_SMALL, (unsigned)H->page, &dw, &dh) && x + dw <= xr)
+			ui_decoration(&G, UI_ACCENT_SMALL, (unsigned)H->page, x, cy - dh / 2);
 	}
 	double ry = PAD_TOP + hd + 8;
 	ui_hline(&G, PAD_X, ry, H->W - 2 * PAD_X, v->headRuleW, v->headRuleC, v->headRuleDashed);
@@ -713,7 +717,7 @@ static void paint_script(struct card *c, int ci, struct rect in)
 			hh = lh > 8 ? lh : 8;
 			double bw = cw - (label ? lw + 10 : 0), by = y + (hh - 8) / 2;
 			if (bw > 8) {
-				ui_rrect(&G, cx, by, bw * pm / 1000.0, 8, 4, INK);
+				ui_rrect(&G, cx, by, bw * pm / 1000.0, 8, 4, H->v->accent);
 				ui_stroke_rrect(&G, cx, by, bw, 8, 4, 1.5, INK, edge_style());
 			}
 			if (label)
@@ -729,7 +733,7 @@ static void paint_script(struct card *c, int ci, struct rect in)
 				if (m)
 					ui_text(&G, &lf, m, cx + cw, y + hh + 3 + (lh - text_h(&lf)) * 0.75, 2, 0, SUB, NULL);
 				hh += lh + 6;
-				ui_hline(&G, cx, y + hh - 1, cw, 1, UI_RULE, 2);
+				ui_hline(&G, cx, y + hh - 1, cw, 1, H->v->rule, 2);
 			}
 		} else if (!strcmp(t, "button")) {
 			double bh = wbtn_h();
@@ -749,7 +753,7 @@ static void paint_script(struct card *c, int ci, struct rect in)
 			struct rect b = { cx, y, bw, bh };
 			bool sel = !off && v_map_get(it, "selected") != NULL;
 			button_box(b, sel);
-			ui_col fg = off ? UI_RULE : sel ? v->selFg : INK;
+			ui_col fg = off ? H->v->rule : sel ? v->selFg : INK;
 			double tx = cx + 12;
 			if (icon) {
 				ui_icon_material(&G, icon, 20, tx + 10, y + bh / 2, fg);
@@ -795,7 +799,8 @@ static void paint_module(struct card *c, int ci, struct rect in, double card_h, 
 
 /* ---- a card ------------------------------------------------------------------------- */
 
-static void paint_card(int ci, struct rect r)
+/* mark: the voice's watermark in its corner, behind what it shows */
+static void paint_card(int ci, struct rect r, bool mark)
 {
 	const UiVoice *v = H->v;
 	struct card *c = &H->cards[ci];
@@ -804,6 +809,8 @@ static void paint_card(int ci, struct rect r)
 	for (int i = 0; i < 4; i++)
 		box.r[i] = (float)btn_r();
 	ui_box(&G, r.x, r.y, r.w, r.h, &box);
+	if (mark)
+		ui_underlay(&G, UI_UNDERLAY_CORNER, (unsigned)H->page, r.x + 3, r.y + 3, r.w - 6, r.h - 6, btn_r());
 	struct rect in = { r.x + 12, r.y + 8, r.w - 24, r.h - 16 };
 	char nb[128];
 	const char *name = card_name(H, c, nb, sizeof nb);
@@ -889,11 +896,15 @@ static void paint_page(struct rect pr)
 	cairo_save(G.cr);
 	cairo_rectangle(G.cr, pr.x - 2, pr.y - 2, pr.w + 4, pr.h + 4);
 	cairo_clip(G.cr);
+	int big = 0; /* the page's largest widget has the watermark (FR-046) */
+	for (int i = 1; i < g.n; i++)
+		if (g.p[i].w * g.p[i].h > g.p[big].w * g.p[big].h)
+			big = i;
 	for (int i = 0; i < g.n; i++) {
 		const char *u = (const char *)((const UiFlexNode *)g.p[i].n)->item;
 		int ci = conf_find(&H->conf, u);
 		if (ci >= 0)
-			paint_card(ci, (struct rect){ pr.x + g.p[i].x, pr.y + g.p[i].y, g.p[i].w, g.p[i].h });
+			paint_card(ci, (struct rect){ pr.x + g.p[i].x, pr.y + g.p[i].y, g.p[i].w, g.p[i].h }, i == big);
 	}
 	cairo_restore(G.cr);
 	if (ar) {
@@ -925,10 +936,10 @@ static void foot_sq(struct rect r, const char *icon_path, const char *label, boo
 	const UiVoice *v = H->v;
 	double rad = H->v->btn.r[0] == UI_HALF ? r.h / 2 : H->v->btn.r[0];
 	if (here)
-		ui_rrect(&G, r.x, r.y, r.w, r.h, rad, INK);
+		ui_rrect(&G, r.x, r.y, r.w, r.h, rad, v->accent);
 	else
 		ui_stroke_rrect(&G, r.x, r.y, r.w, r.h, rad, 1.5, dashed ? SUB : INK, dashed ? 1 : edge_style());
-	ui_col fg = here ? PAPER : dashed ? SUB : INK;
+	ui_col fg = here ? v->onAccent : dashed ? SUB : INK;
 	if (icon_path) {
 		if (G.paint)
 			ui_icon_path(G.cr, icon_path, r.x + r.w / 2 - 10, r.y + r.h / 2 - 10, 20, fg, 1.6);

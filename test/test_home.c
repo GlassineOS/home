@@ -2872,6 +2872,30 @@ static void sizes(struct zygote *z)
 		put(tf, "150\n");
 	}
 	unlink(tf);
+
+	/* the person's font (GlassineOS/ui spec 006): followed while Home runs (FR-045) */
+	char ff[1024];
+	CHECK(ui_font_file(ff, sizeof ff));
+	unlink(ff);
+	setenv("GLASSINE_HOME_VOICE", "white", 1);
+	reset();
+	struct home h;
+	struct home_io io = { .commit = on_commit };
+	home_init(&h, z, &io);
+	home_resize(&h, 702, 884, 2);
+	home_appear(&h);
+	loop(&h, true, 0, -1, NULL);
+	home_paint(&h, true);
+	CHECK_INT(ui_font_get(), UI_FONT_VOICE);
+	CHECK_INT(ui_font_write(NULL, UI_FONT_AUTOGRAPH), 0);
+	loop(&h, true, 600, -1, NULL);
+	home_paint(&h, true);
+	CHECK_INT(ui_font_get(), UI_FONT_AUTOGRAPH);
+	unlink(ff);
+	loop(&h, true, 600, -1, NULL);
+	home_paint(&h, true);
+	CHECK_INT(ui_font_get(), UI_FONT_VOICE);
+	home_free(&h);
 }
 
 int main(void)

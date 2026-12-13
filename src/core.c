@@ -531,7 +531,7 @@ static bool static_wd(const struct home *h, int wd)
 	for (int i = 0; i < 3; i++)
 		if (h->wd_cat[i] == wd)
 			return true;
-	return wd == h->wd_shellconf || wd == h->wd_eink || wd == h->wd_conf || wd == h->fw_text.wd || wd == h->fw_scale.wd;
+	return wd == h->wd_shellconf || wd == h->wd_eink || wd == h->wd_conf || wd == h->fw_text.wd || wd == h->fw_scale.wd || wd == h->fw_font.wd;
 }
 
 /* Watches f's folder, or the nearest folder above it that exists (to see the folder made). */
@@ -641,6 +641,7 @@ static void watch_static(struct home *h)
 	watch_conf(h);
 	fwatch_arm(h, &h->fw_text);
 	fwatch_arm(h, &h->fw_scale);
+	fwatch_arm(h, &h->fw_font);
 }
 
 /* ---- setup ---------------------------------------------------------------------- */
@@ -662,11 +663,13 @@ bool home_init(struct home *h, struct zygote *z, const struct home_io *io)
 	h->sheet_card = -1;
 	h->run_card = -1;
 	h->wd_conf = h->wd_shellconf = h->wd_eink = -1;
-	h->fw_text.wd = h->fw_scale.wd = -1;
+	h->fw_text.wd = h->fw_scale.wd = h->fw_font.wd = -1;
 	h->text = 1;
 	h->S = 1;
 	if (!ui_text_size_file(h->fw_text.path, sizeof h->fw_text.path))
 		h->fw_text.path[0] = 0;
+	if (!ui_font_file(h->fw_font.path, sizeof h->fw_font.path))
+		h->fw_font.path[0] = 0;
 	if (!ui_output_scale_file(h->fw_scale.path, sizeof h->fw_scale.path))
 		h->fw_scale.path[0] = 0;
 	for (int i = 0; i < 16; i++)
@@ -1555,6 +1558,9 @@ static void inotify_event(struct home *h, int wd, uint32_t mask, const char *nam
 		load_text(h);
 	if (fwatch_event(h, &h->fw_scale, wd, mask, name))
 		load_density(h);
+	/* the person's font (GlassineOS/ui spec 006): the scene reads it as it sets the metrics */
+	if (fwatch_event(h, &h->fw_font, wd, mask, name) && ui_font_read(NULL) != ui_font_get())
+		h->dirty_bg = true;
 	if (wd == h->wd_conf && wd >= 0 && (mask & IN_IGNORED)) {
 		/* the config folder was removed: its watch is gone; the next write makes the folder and watches it again */
 		h->wd_conf = -1;

@@ -173,7 +173,7 @@ struct home {
 	double text, mm_per_px;
 	char out_key[256], out_name[64]; /* the output Home is on: its key and its connector */
 	double out_density;              /* from the size it reports; 0: none or not plausible */
-	struct fwatch fw_text, fw_scale;
+	struct fwatch fw_text, fw_scale, fw_font;
 	const UiVoice *v;
 	char voice_name[32];
 	bool voice_fixed;              /* GLASSINE_HOME_VOICE */
