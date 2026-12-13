@@ -109,7 +109,7 @@ static void icon_button(const struct ghm_draw *d, struct ghm_rect r, const char 
 {
 	const UiVoice *v = d->voice;
 	ui_box(d->gc, r.x, r.y, r.w, r.h, &v->btn);
-	ui_icon_material(d->gc, icon, 22, r.x + r.w / 2, r.y + r.h / 2, enabled ? v->ink : UI_RULE);
+	ui_icon_material(d->gc, icon, 22, r.x + r.w / 2, r.y + r.h / 2, enabled ? v->ink : v->rule);
 	if (enabled)
 		d->hit(d->hit_ctx, r, btn_r(v), 0);
 }

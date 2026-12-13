@@ -205,7 +205,7 @@ later with one partial refresh of that rectangle only; nothing else moves.
 **General**
 - **FR-040**: The layout, each widget's settings and favourites persist across restarts.
 - **FR-041**: Touch targets ≥ 48 px (the shared chrome's tag, bar and sheet buttons too); Tab/Enter/Space/Escape as in `GlassineOS/shell` spec 001 FR-050; no animation; nothing redraws
-  more than once a second; three voices; portrait and landscape.
+  more than once a second; every voice; portrait and landscape.
 - **FR-042**: A built-in Continue reading widget for KOReader ships with Home (Scenario 6).
 - **FR-043**: The layout file (`~/.config/glassine/home.conf`, FR-040) is Home's, and Settings may edit one key
   of it, `favourites`, keeping every other line as it is. It holds each page's tree (rows, columns, the widgets
@@ -219,6 +219,14 @@ later with one partial refresh of that rectangle only; nothing else moves.
   outside change, keeping the page and Arrange: a removed widget disappears, a changed favourites list redraws
   the Favourite apps card (and the cards its new height moves). A file from outside that Home can't read leaves Home as it was and is not
   overwritten; Home logs it.
+- **FR-044**: Home is drawn in the voice's colours for the display it is on: greys on e-ink, the voice's paper, ink
+  and accent on a colour screen (`GlassineOS/ui` spec 006). The accent marks the current page, how far a
+  progress bar is and the one filled button.
+- **FR-045**: Home's text is in the voice's font, or in Autograph, the person's own handwriting, when they chose it
+  in Settings and it is installed. A change shows on the running Home without a restart.
+- **FR-046**: The voice's ornaments have a place on Home: a small sticker after the date, where it fits (none in
+  Arrange), and a faint watermark in the corner of the page's largest widget, behind what the widget shows. Each page
+  has its own. A sticker never lies on text or a control; a voice without ornaments shows none.
 
 **Widget modules**
 - **FR-060**: A widget can also be a *module*: compiled code installed with the system, for widgets that need more
