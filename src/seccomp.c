@@ -19,6 +19,8 @@
 #define ARCH AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
 #define ARCH AUDIT_ARCH_AARCH64
+#elif defined(__arm__) && defined(__ARM_EABI__)
+#define ARCH AUDIT_ARCH_ARM
 #else
 #error "add this architecture's AUDIT_ARCH to seccomp.c"
 #endif
@@ -60,13 +62,25 @@ bool seccomp_install(int sock)
 		SYS_ALLOW(__NR_read),
 		SYS_ALLOW(__NR_close),
 		/* no executable memory: mprotect isn't allowed at all, mremap keeps a mapping's protection */
+#ifdef __arm__
+		SYS_NO_EXEC(__NR_mmap2), /* its prot is the same argument; EABI has no other mmap */
+#else
 		SYS_NO_EXEC(__NR_mmap),
+#endif
 		SYS_ALLOW(__NR_munmap),
 		SYS_ALLOW(__NR_mremap),
 		SYS_ALLOW(__NR_brk),
 		SYS_ALLOW(__NR_madvise),
 		SYS_ALLOW(__NR_futex),
+#ifdef __arm__
+		/* 64-bit times have calls of their own; the C library tries them first and falls back */
+		SYS_ALLOW(__NR_futex_time64),
+		SYS_ALLOW(__NR_clock_gettime64),
+		SYS_ALLOW(263), /* clock_gettime with 32-bit times: the C libraries name it differently */
+		SYS_ALLOW(__NR_sigreturn),
+#else
 		SYS_ALLOW(__NR_clock_gettime),
+#endif
 		SYS_ALLOW(__NR_exit),
 		SYS_ALLOW(__NR_exit_group),
 		SYS_ALLOW(__NR_rt_sigreturn),
@@ -87,6 +101,9 @@ bool seccomp_install(int sock)
 static const long CONFINED_DENY[] = {
 	__NR_socket, __NR_socketpair, __NR_connect, __NR_bind, __NR_listen, __NR_accept, __NR_accept4,
 	__NR_sendto, __NR_sendmsg, __NR_sendmmsg,
+#ifdef __NR_send
+	__NR_send,
+#endif
 	__NR_ptrace, __NR_process_vm_readv, __NR_process_vm_writev, __NR_mount, __NR_umount2, __NR_pivot_root,
 	__NR_chroot, __NR_setns, __NR_unshare, __NR_keyctl, __NR_add_key, __NR_request_key, __NR_bpf,
 	__NR_perf_event_open, __NR_userfaultfd, __NR_kexec_load, __NR_init_module, __NR_finit_module,
