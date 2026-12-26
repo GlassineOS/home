@@ -22,7 +22,9 @@
 
 #define RUN_CPU_MS 200
 #define RUN_MEM_BYTES (4 * 1024 * 1024)
-#define RUN_WALL_MS 2000
+/* only for a run that waits or gets no processor: RUN_CPU_MS ends a busy one. Long, because
+ * at a slow device's session start a run may wait seconds for its turn */
+#define RUN_WALL_MS 10000
 #define RUN_MAX_SCRIPT (128 * 1024)
 #define RUN_MAX_LOG 50
 
