@@ -46,6 +46,17 @@ and on a second output. `home.size-STEP-*` renders Home at each interface size o
 skipped) taps Home in a headless sway-glassine and checks that each tap's paint is said to be a page,
 on the first commit after the tap.
 
+### Languages
+
+The source text is English and is the key of its translation: `_("…")`, `P_`, `C_` and `N_` in C
+(`src/i18n.h`), and the names and descriptions of Home's own widgets. `tools/i18n update` brings
+`po/*.po` up to the source after a change of a text, `tools/i18n check` (in `make check`) fails when
+one has no translation, `make install` writes `share/locale/LANG/LC_MESSAGES/glassine-home.mo`. The
+language is the device's (`/etc/profile.d/glassine-locale.sh`, GlassineOS/shell spec 028), else the
+environment's; it is read when Home starts. A script widget from Home (`widgets/`) writes English;
+its fixed words stand in `WIDGET_WORDS` (`src/scene.c`). `make check` runs the screen's tests in
+English and in German (`out/renders-de`).
+
 ### How the screen behaves
 
 - Opens apps only through `glassine-shell launch DESKTOP-ID new|here` (a tap: new; the app menu's

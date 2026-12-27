@@ -262,6 +262,9 @@ later with one partial refresh of that rectangle only; nothing else moves.
 - **FR-069**: Home ends within two seconds of SIGTERM or SIGINT, however idle it is and whether or not the
   signal was blocked when Home started, and the widget runtime (the zygote and its children) ends with it. Exit
   status 0.
+- **FR-070**: Home speaks the device's language where a translation exists, else English: its own words, its own
+  widgets' and the dates. App names come from the apps in that language. What an app's or a person's widget says is
+  shown as it is.
 
 ## Contracts
 
