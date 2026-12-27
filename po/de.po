@@ -1,0 +1,566 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+msgid ""
+msgstr ""
+"Language: de\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: all-apps/widget.toml
+msgid "All apps"
+msgstr "Alle Apps"
+
+#: all-apps/widget.toml
+msgid "Every app A–Z, with its own pager"
+msgstr "Alle Apps von A bis Z, zum Blättern"
+
+#: app-category/widget.toml
+msgid "App category"
+msgstr "App-Kategorie"
+
+#: app-category/widget.toml
+msgid "The apps of one category, picked in its settings; add as many as you like"
+msgstr "Die Apps einer Kategorie, wählbar in den Einstellungen des Widgets; beliebig oft möglich"
+
+#: favourites/widget.toml
+msgid "Favourite apps"
+msgstr "Lieblings-Apps"
+
+#: favourites/widget.toml
+msgid "Your favourites, in your order"
+msgstr "Deine Favoriten in deiner Reihenfolge"
+
+#: modules/launchers.c
+msgid "Hold an app and add it to your favourites"
+msgstr "App gedrückt halten und zu den Favoriten hinzufügen"
+
+#: modules/launchers.c
+msgid "No apps in this category"
+msgstr "Keine Apps in dieser Kategorie"
+
+#: modules/launchers.c src/scene.c
+msgid "No apps installed"
+msgstr "Keine Apps installiert"
+
+#: modules/launchers.c
+msgid "Package"
+msgstr "Paket"
+
+#: reading/widget.toml
+msgid "The book you read last in KOReader, with its progress."
+msgstr "Das zuletzt in KOReader gelesene Buch mit Fortschritt."
+
+#: src/apps.c
+msgid "Education"
+msgstr "Bildung"
+
+#: src/apps.c
+msgid "Games"
+msgstr "Spiele"
+
+#: src/apps.c
+msgid "Internet"
+msgstr "Internet"
+
+#: src/apps.c
+msgid "Multimedia"
+msgstr "Multimedia"
+
+#: src/apps.c
+msgid "Office"
+msgstr "Büro"
+
+#: src/apps.c
+msgid "Reading"
+msgstr "Lesen"
+
+#: src/apps.c
+msgid "System"
+msgstr "System"
+
+#: src/arrange.c
+msgid "This page holds no more widgets."
+msgstr "Auf diese Seite passen keine weiteren Widgets."
+
+#: src/arrange.c
+msgid "That is as many pages as Home has."
+msgstr "Mehr Seiten hat die Startseite nicht."
+
+#: src/arrange.c
+msgid "Removed %s."
+msgstr "%s entfernt."
+
+#: src/i18n.c
+msgid "Sun"
+msgstr "So"
+
+#: src/i18n.c
+msgid "Sunday"
+msgstr "Sonntag"
+
+#: src/i18n.c
+msgid "Mon"
+msgstr "Mo"
+
+#: src/i18n.c
+msgid "Monday"
+msgstr "Montag"
+
+#: src/i18n.c
+msgid "Tue"
+msgstr "Di"
+
+#: src/i18n.c
+msgid "Tuesday"
+msgstr "Dienstag"
+
+#: src/i18n.c
+msgid "Wed"
+msgstr "Mi"
+
+#: src/i18n.c
+msgid "Wednesday"
+msgstr "Mittwoch"
+
+#: src/i18n.c
+msgid "Thu"
+msgstr "Do"
+
+#: src/i18n.c
+msgid "Thursday"
+msgstr "Donnerstag"
+
+#: src/i18n.c
+msgid "Fri"
+msgstr "Fr"
+
+#: src/i18n.c
+msgid "Friday"
+msgstr "Freitag"
+
+#: src/i18n.c
+msgid "Sat"
+msgstr "Sa"
+
+#: src/i18n.c
+msgid "Saturday"
+msgstr "Samstag"
+
+#: src/i18n.c
+msgid "Jan"
+msgstr "Jan."
+
+#: src/i18n.c
+msgid "January"
+msgstr "Januar"
+
+#: src/i18n.c
+msgid "Feb"
+msgstr "Feb."
+
+#: src/i18n.c
+msgid "February"
+msgstr "Februar"
+
+#: src/i18n.c
+msgid "Mar"
+msgstr "März"
+
+#: src/i18n.c
+msgid "March"
+msgstr "März"
+
+#: src/i18n.c
+msgid "Apr"
+msgstr "Apr."
+
+#: src/i18n.c
+msgid "April"
+msgstr "April"
+
+#: src/i18n.c
+msgid "May"
+msgstr "Mai"
+
+#: src/i18n.c
+msgid "Jun"
+msgstr "Juni"
+
+#: src/i18n.c
+msgid "June"
+msgstr "Juni"
+
+#: src/i18n.c
+msgid "Jul"
+msgstr "Juli"
+
+#: src/i18n.c
+msgid "July"
+msgstr "Juli"
+
+#: src/i18n.c
+msgid "Aug"
+msgstr "Aug."
+
+#: src/i18n.c
+msgid "August"
+msgstr "August"
+
+#: src/i18n.c
+msgid "Sep"
+msgstr "Sept."
+
+#: src/i18n.c
+msgid "September"
+msgstr "September"
+
+#: src/i18n.c
+msgid "Oct"
+msgstr "Okt."
+
+#: src/i18n.c
+msgid "October"
+msgstr "Oktober"
+
+#: src/i18n.c
+msgid "Nov"
+msgstr "Nov."
+
+#: src/i18n.c
+msgid "November"
+msgstr "November"
+
+#: src/i18n.c
+msgid "Dec"
+msgstr "Dez."
+
+#: src/i18n.c
+msgid "December"
+msgstr "Dezember"
+
+#: reading/widget.toml src/scene.c
+msgid "Continue reading"
+msgstr "Weiterlesen"
+
+#: src/scene.c
+msgid "Nothing read yet"
+msgstr "Noch nichts gelesen"
+
+#: src/scene.c
+msgid "Continue"
+msgstr "Weiter"
+
+#: src/scene.c
+msgid "Read"
+msgstr "Gelesen"
+
+#: src/scene.c
+msgid "Show apps from"
+msgstr "Apps zeigen aus"
+
+#: src/scene.c
+msgid "Missing widget"
+msgstr "Fehlendes Widget"
+
+#: src/scene.c
+msgid "%A %-d %B"
+msgstr "%A, %-d. %B"
+
+#: src/scene.c
+msgid "%s · battery %d %%"
+msgstr "%s · Akku %d %%"
+
+#: src/scene.c
+msgid "Done"
+msgstr "Fertig"
+
+#: src/scene.c
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: src/scene.c
+msgid "Arrange"
+msgstr "Anordnen"
+
+#: src/scene.c
+msgid "Arrange Home"
+msgstr "Startseite anordnen"
+
+#: src/scene.c
+msgid "Page %d of %zu"
+msgstr "Seite %d von %zu"
+
+#: src/scene.c
+msgid "just now"
+msgstr "gerade eben"
+
+#: src/scene.c
+msgid "%lld min ago"
+msgstr "vor %lld min"
+
+#: src/scene.c
+msgid "%lld h ago"
+msgstr "vor %lld h"
+
+#: src/scene.c
+msgid "%lld day ago"
+msgstr "vor %lld Tag"
+
+#: src/scene.c
+msgid "%lld days ago"
+msgstr "vor %lld Tagen"
+
+#: src/scene.c
+msgid "%lld months ago"
+msgstr "vor %lld Monaten"
+
+#: src/scene.c
+msgid "%lld years ago"
+msgstr "vor %lld Jahren"
+
+#: src/scene.c
+msgid "Built into Home"
+msgstr "Teil der Startseite"
+
+#: src/scene.c
+msgid "Built in · %s"
+msgstr "Mitgeliefert · %s"
+
+#: src/scene.c
+msgid "From an app · %s"
+msgstr "Von einer App · %s"
+
+#: src/scene.c
+msgid "Your widget · %s"
+msgstr "Dein Widget · %s"
+
+#: src/scene.c
+msgid "Paused after %d failures · open Add widget to retry"
+msgstr "Nach %d Fehlern angehalten · „Widget hinzufügen“ öffnen, um es neu zu versuchen"
+
+#: src/scene.c
+msgid "Not updated: %s"
+msgstr "Nicht aktualisiert: %s"
+
+#: src/scene.c
+msgid "Widget not found"
+msgstr "Widget nicht gefunden"
+
+#: src/scene.c
+msgid "Couldn't show this widget"
+msgstr "Widget kann nicht gezeigt werden"
+
+#: src/scene.c
+msgid "Not installed"
+msgstr "Nicht installiert"
+
+#: src/scene.c
+msgid "Add widget"
+msgstr "Widget hinzufügen"
+
+#: src/scene.c
+msgid "Remove"
+msgstr "Entfernen"
+
+#: src/scene.c
+msgid "Turned"
+msgstr "Gedreht"
+
+#: src/scene.c
+msgid "Upright"
+msgstr "Aufrecht"
+
+#: src/scene.c
+msgid "Close"
+msgstr "Schließen"
+
+#: src/scene.c
+msgid "empty: Add widget puts the first one in"
+msgstr "leer: „Widget hinzufügen“ setzt das erste ein"
+
+#: src/scene.c
+msgid "release over a widget’s edge to put it there"
+msgstr "über dem Rand eines Widgets loslassen, um es dort abzulegen"
+
+#: src/scene.c
+msgid "release to set the sizes where the divider is"
+msgstr "loslassen, um die Größen festzulegen"
+
+#: src/scene.c
+msgid "previewing turned"
+msgstr "gedrehte Vorschau"
+
+#: src/scene.c
+msgid "These widgets need %.0f px more than the page has%s."
+msgstr "Diese Widgets brauchen %.0f px mehr, als die Seite hat%s."
+
+#: src/scene.c
+msgid " when the screen is turned"
+msgstr " (gedreht)"
+
+#: src/scene.c
+msgid "This page is empty: Add widget puts the first one here."
+msgstr "Diese Seite ist leer: „Widget hinzufügen“ setzt das erste ein."
+
+#: src/scene.c
+msgid "Every widget keeps its smallest size, so this page can’t be kept like this: remove a widget or put two side by side."
+msgstr "Jedes Widget behält seine Mindestgröße, so kann die Seite nicht bleiben: Entferne ein Widget oder setze zwei nebeneinander."
+
+#: src/scene.c
+msgid "Page %d doesn't fit upright: its widgets need %.0f px more."
+msgstr "Seite %d passt aufrecht nicht: Ihre Widgets brauchen %.0f px mehr."
+
+#: src/scene.c
+msgid "Page %d doesn't fit turned: its widgets need %.0f px more."
+msgstr "Seite %d passt gedreht nicht: Ihre Widgets brauchen %.0f px mehr."
+
+#: src/scene.c
+msgid "every day"
+msgstr "täglich"
+
+#: src/scene.c
+msgid "every %ld days"
+msgstr "alle %ld Tage"
+
+#: src/scene.c
+msgid "every hour"
+msgstr "stündlich"
+
+#: src/scene.c
+msgid "every %ld hours"
+msgstr "alle %ld Stunden"
+
+#: src/scene.c
+msgid "every %ld minutes"
+msgstr "alle %ld Minuten"
+
+#: src/scene.c
+msgid "every %ld h %ld min"
+msgstr "alle %ld h %ld min"
+
+#: src/scene.c
+msgid "when its files change and %s"
+msgstr "bei Änderung der Dateien und %s"
+
+#: src/scene.c
+msgid "when its files change"
+msgstr "bei Änderung der Dateien"
+
+#: src/scene.c
+msgid "when Home appears"
+msgstr "wenn die Startseite erscheint"
+
+#: src/scene.c
+msgid "Built in"
+msgstr "Mitgeliefert"
+
+#: src/scene.c
+msgid "Home's own widgets, shipped with Home"
+msgstr "Die eigenen Widgets der Startseite"
+
+#: src/scene.c
+msgid "From your apps"
+msgstr "Von deinen Apps"
+
+#: src/scene.c
+msgid "Widgets apps bring, and modules installed with them"
+msgstr "Widgets, die Apps mitbringen, und mit ihnen installierte Module"
+
+#: src/scene.c
+msgid "Your widgets"
+msgstr "Deine Widgets"
+
+#: src/scene.c
+msgid "Script widgets in your own folder"
+msgstr "Skript-Widgets in deinem Ordner"
+
+#: src/scene.c
+msgid "can't be added: %s"
+msgstr "kann nicht hinzugefügt werden: %s"
+
+#: src/scene.c
+msgid "smallest %d × %d · prefers %d wide"
+msgstr "mindestens %d × %d · am besten %d breit"
+
+#: src/scene.c
+msgid "refreshes %s"
+msgstr "aktualisiert %s"
+
+#: src/scene.c
+msgid "Open on a new screen"
+msgstr "Auf neuem Bildschirm öffnen"
+
+#: src/scene.c
+msgid "The same as a tap"
+msgstr "Wie beim Antippen"
+
+#: src/scene.c
+msgid "Open on this screen"
+msgstr "Auf diesem Bildschirm öffnen"
+
+#: src/scene.c
+msgid "Beside the apps already there; not when it has four"
+msgstr "Neben den Apps, die schon da sind; nicht bei vier Apps"
+
+#: src/scene.c
+msgid "Favourite apps shows them in your order"
+msgstr "„Lieblings-Apps“ zeigt sie in deiner Reihenfolge"
+
+#: src/scene.c
+msgid "Configure"
+msgstr "Einstellen"
+
+#: src/scene.c
+msgid "Remove from favourites"
+msgstr "Aus Favoriten entfernen"
+
+#: src/scene.c
+msgid "Add to favourites"
+msgstr "Zu Favoriten hinzufügen"
+
+#: src/scene.c
+msgid "Settings › Apps › %s"
+msgstr "Einstellungen › Apps › %s"
+
+#: src/scene.c
+msgid "%d app"
+msgstr "%d App"
+
+#: src/scene.c
+msgid "%d apps"
+msgstr "%d Apps"
+
+#: src/scene.c
+msgid "Each widget needs at least its smallest size; Home says so if the page can't give it. It joins the selected widget's row or column."
+msgstr "Jedes Widget braucht mindestens seine kleinste Größe; ist auf der Seite kein Platz, steht das da. Es kommt in die Zeile oder Spalte des gewählten Widgets."
+
+#: src/scene.c
+msgid "%s · settings"
+msgstr "%s · Einstellungen"
+
+#: src/scene.c
+msgid "Couldn't show the settings: %s"
+msgstr "Einstellungen können nicht gezeigt werden: %s"
+
+#: src/scene.c
+msgid "Favourite"
+msgstr "Favorit"
+
+#: src/scene.c
+msgid "App"
+msgstr "App"
+
+#: src/scene.c
+msgid "Discard the changes?"
+msgstr "Änderungen verwerfen?"
+
+#: src/scene.c
+msgid "The page goes back to how it was when you opened Arrange."
+msgstr "Die Seite wird wieder so wie vor dem Anordnen."
+
+#: src/scene.c
+msgid "Discard changes"
+msgstr "Verwerfen"
+
+#: src/scene.c
+msgid "Keep editing"
+msgstr "Weiter anordnen"

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/i18n.h"
 #include <glassine-home/module.h>
 
 #define LAUNCH_FAV 0
@@ -183,8 +184,8 @@ static void m_draw(void *p, const struct ghm_draw *d)
 	}
 	if (!n) {
 		UiFont tf = ui_font_px(&v->dateFont, 14);
-		const char *msg = LAUNCH_MODE == LAUNCH_FAV ? "Hold an app and add it to your favourites"
-				: LAUNCH_MODE == LAUNCH_CAT ? "No apps in this category" : "No apps installed";
+		const char *msg = LAUNCH_MODE == LAUNCH_FAV ? _("Hold an app and add it to your favourites")
+				: LAUNCH_MODE == LAUNCH_CAT ? _("No apps in this category") : _("No apps installed");
 		ui_text(g, &tf, msg, body.x, body.y, 0, body.w, sub, NULL);
 		free(list);
 		return;
@@ -206,7 +207,7 @@ static void m_draw(void *p, const struct ghm_draw *d)
 			ui_icon_material(g, cat_icon(a->category), 26, ib.x + 24, ib.y + 24, ink);
 		ui_text(g, &nf, a->name, t.x + tw / 2, top + 53, 1, tw, ink, NULL);
 		if (origin)
-			ui_text(g, &v->appCatFont, a->origin[0] ? a->origin : "Package", t.x + tw / 2, top + 53 + nh, 1, tw, sub,
+			ui_text(g, &v->appCatFont, a->origin[0] ? a->origin : _("Package"), t.x + tw / 2, top + 53 + nh, 1, tw, sub,
 				NULL);
 		if (menu && !strcmp(menu, a->id))
 			ui_stroke_rrect(g, t.x, t.y, t.w, t.h, btn_r(v), 2, ink, 0);

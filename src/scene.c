@@ -14,6 +14,7 @@
 #include <dirent.h>
 
 #include "home.h"
+#include "i18n.h"
 
 #define PAD_X 16
 #define PAD_TOP 12
@@ -154,11 +155,31 @@ static void rounded_clip(cairo_t *cr, struct rect r, double rad)
 
 /* ---- names ----------------------------------------------------------------------- */
 
+/* a widget shipped with Home: its words are Home's, in the device's language */
+static bool ours(const struct card *c)
+{
+	return c->ce ? !strncmp(c->ce->ref, "builtin/", 8) : c->mod && !strncmp(c->mod->ref, "home/", 5);
+}
+
+/* the words those widgets write (widgets/, modules/home/) */
+static const char *const WIDGET_WORDS[] = {
+	N_("Continue reading"), N_("Nothing read yet"), N_("Continue"), N_("Read"), N_("Show apps from"), N_("No apps installed"),
+};
+static const char *said(const struct card *c, const char *s)
+{
+	if (!s || !ours(c))
+		return s;
+	for (size_t i = 0; i < sizeof WIDGET_WORDS / sizeof *WIDGET_WORDS; i++)
+		if (!strcmp(s, WIDGET_WORDS[i]))
+			return tr(s);
+	return s;
+}
+
 const char *card_name(const struct home *h, const struct card *c, char *buf, size_t len)
 {
 	if (card_module_title(c, buf, len))
-		return buf;
-	return c->m ? c->m->name : "Missing widget";
+		return ours(c) ? tr(buf) : buf;
+	return c->m ? ours(c) ? tr(c->m->name) : c->m->name : _("Missing widget");
 }
 
 static const char *card_icon(const struct card *c)
@@ -186,7 +207,7 @@ void home_status(const struct home *h, char *title, size_t tlen, char *sub, size
 	time_t t = (time_t)home_now(h);
 	struct tm tm;
 	localtime_r(&t, &tm);
-	strftime(title, tlen, "%A %-d %B", &tm);
+	i18n_date(title, tlen, _("%A %-d %B"), &tm);
 	char hm[16];
 	strftime(hm, sizeof hm, "%H:%M", &tm);
 	int bat = -1;
@@ -230,7 +251,7 @@ void home_status(const struct home *h, char *title, size_t tlen, char *sub, size
 	if (d)
 		closedir(d);
 	if (bat >= 0)
-		snprintf(sub, slen, "%s · battery %d %%", hm, bat);
+		snprintf(sub, slen, _("%s · battery %d %%"), hm, bat);
 	else
 		snprintf(sub, slen, "%s", hm);
 }
@@ -415,21 +436,21 @@ static double paint_header(void)
 	struct arrange *ar = H->arr;
 	if (ar) {
 		/* Done applies, Cancel asks first when something changed (FR-031); Done is off while it doesn't fit */
-		xr -= fbtn(xr, by, "Done", IC_CHECK, ar->bad_page >= 0 ? 2 : 1, HO_DONE, 0, 2) + 8;
-		xr -= fbtn(xr, by, "Cancel", NULL, 3, HO_CANCEL, 0, 2) + 12;
+		xr -= fbtn(xr, by, _("Done"), IC_CHECK, ar->bad_page >= 0 ? 2 : 1, HO_DONE, 0, 2) + 8;
+		xr -= fbtn(xr, by, _("Cancel"), NULL, 3, HO_CANCEL, 0, 2) + 12;
 		/* Turned, Remove and Add widget as icon buttons (what they do is their name for a screen reader / the tooltip) */
 		xr -= fbtn(xr, by, "", IC_ROTATE_P, 0, UI_FLEX_TURN, 0, 2) + 8;
 		xr -= fbtn(xr, by, "", IC_TRASH_P, ar->a.sel ? 0 : 2, UI_FLEX_REMOVE, 0, 2) + 8;
 		xr -= fbtn(xr, by, "", IC_PLUS, 0, UI_FLEX_ADD, 0, 2) + 12;
 		xr -= arrange_pager(xr, by, xr - PAD_X - 150);
 	} else {
-		xr -= fbtn(xr, by, "Arrange", IC_APP, 0, HO_ARRANGE, 0, 2) + 12;
+		xr -= fbtn(xr, by, _("Arrange"), IC_APP, 0, HO_ARRANGE, 0, 2) + 12;
 		xr -= header_pager(xr, by);
 	}
 	char title[96], sub[160];
 	if (ar) {
-		snprintf(title, sizeof title, "Arrange Home");
-		snprintf(sub, sizeof sub, "Page %d of %zu", H->page + 1, ar->npages);
+		snprintf(title, sizeof title, "%s", _("Arrange Home"));
+		snprintf(sub, sizeof sub, _("Page %d of %zu"), H->page + 1, ar->npages);
 	} else {
 		home_status(H, title, sizeof title, sub, sizeof sub);
 	}
@@ -535,32 +556,32 @@ static void ago(long long then, long long now, char *out, size_t len)
 {
 	long long d = now - then;
 	if (d < 60)
-		snprintf(out, len, "just now");
+		snprintf(out, len, "%s", _("just now"));
 	else if (d < 3600)
-		snprintf(out, len, "%lld min ago", d / 60);
+		snprintf(out, len, _("%lld min ago"), d / 60);
 	else if (d < 86400)
-		snprintf(out, len, "%lld h ago", d / 3600);
+		snprintf(out, len, _("%lld h ago"), d / 3600);
 	else if (d < 60 * 86400)
-		snprintf(out, len, "%lld d ago", d / 86400);
+		snprintf(out, len, P_(d / 86400, "%lld day ago", "%lld days ago"), d / 86400);
 	else if (d < 730 * 86400)
-		snprintf(out, len, "%lld months ago", d / (30 * 86400));
+		snprintf(out, len, _("%lld months ago"), d / (30 * 86400));
 	else
-		snprintf(out, len, "%lld years ago", d / (365 * 86400));
+		snprintf(out, len, _("%lld years ago"), d / (365 * 86400));
 }
 
 static void source_label(const struct card *c, char *out, size_t len)
 {
 	if (!c->ce) {
-		snprintf(out, len, "Built into Home");
+		snprintf(out, len, "%s", _("Built into Home"));
 		return;
 	}
 	const char *id = strchr(c->ce->ref, '/') + 1;
 	if (!strncmp(c->ce->ref, "builtin/", 8))
-		snprintf(out, len, "Built in · %s", id);
+		snprintf(out, len, _("Built in · %s"), id);
 	else if (!strncmp(c->ce->ref, "system/", 7))
-		snprintf(out, len, "From an app · %s", id);
+		snprintf(out, len, _("From an app · %s"), id);
 	else
-		snprintf(out, len, "Your widget · %s", id);
+		snprintf(out, len, _("Your widget · %s"), id);
 }
 
 /* an item's height in the body, as paint_script lays it out (with the gap after it) */
@@ -599,9 +620,9 @@ static void paint_script(struct card *c, int ci, struct rect in)
 	if (H->edit) {
 		source_label(c, meta, sizeof meta);
 	} else if (c->st.paused) {
-		snprintf(meta, sizeof meta, "Paused after %d failures · open Add widget to retry", PAUSE_AFTER_FAILURES);
+		snprintf(meta, sizeof meta, _("Paused after %d failures · open Add widget to retry"), PAUSE_AFTER_FAILURES);
 	} else if (c->fail[0] && d) {
-		snprintf(meta, sizeof meta, "Not updated: %s", c->fail);
+		snprintf(meta, sizeof meta, _("Not updated: %s"), c->fail);
 	} else {
 		own_meta = true;
 		for (size_t i = 0; d && d->t == V_ARR && i < d->u.a.n; i++) {
@@ -612,7 +633,7 @@ static void paint_script(struct card *c, int ci, struct rect in)
 			char a[40] = "";
 			if (tm && tm->t == V_INT)
 				ago(tm->u.i, home_now(H), a, sizeof a);
-			snprintf(meta, sizeof meta, "%s%s%s", str_of(it, "text"), a[0] ? " " : "", a);
+			snprintf(meta, sizeof meta, "%s%s%s", said(c, str_of(it, "text")), a[0] ? " " : "", a);
 		}
 	}
 	/* a side image */
@@ -662,10 +683,10 @@ static void paint_script(struct card *c, int ci, struct rect in)
 		if (!c->m) {
 			char ref[100];
 			snprintf(ref, sizeof ref, "%s", H->conf.w[ci].widget);
-			ui_text(&G, &v->nameFont, "Widget not found", body.x, body.y, 0, body.w, INK, NULL);
+			ui_text(&G, &v->nameFont, _("Widget not found"), body.x, body.y, 0, body.w, INK, NULL);
 			ui_text(&G, &tf, ref, body.x, body.y + text_h(&v->nameFont) + 4, 0, body.w, SUB, NULL);
 		} else if (c->fail[0]) {
-			ui_text(&G, &tf, "Couldn't show this widget", body.x, body.y, 0, body.w, INK, NULL);
+			ui_text(&G, &tf, _("Couldn't show this widget"), body.x, body.y, 0, body.w, INK, NULL);
 			ui_text(&G, &tf, c->fail, body.x, body.y + text_h(&tf) + 4, 0, body.w, SUB, NULL);
 		}
 		cairo_restore(G.cr);
@@ -704,10 +725,10 @@ static void paint_script(struct card *c, int ci, struct rect in)
 				continue;
 			paint_slot(c, my_k, it, (struct rect){ cx, y, cw, hh });
 		} else if (!strcmp(t, "title")) {
-			ui_text(&G, &v->nameFont, str_of(it, "text"), cx, y, 0, cw, INK, &hh);
+			ui_text(&G, &v->nameFont, said(c, str_of(it, "text")), cx, y, 0, cw, INK, &hh);
 		} else if (!strcmp(t, "text")) {
 			const struct value *soft = v_map_get(it, "soft");
-			ui_text(&G, &tf, str_of(it, "text"), cx, y, 0, cw, soft ? SUB : INK, &hh);
+			ui_text(&G, &tf, said(c, str_of(it, "text")), cx, y, 0, cw, soft ? SUB : INK, &hh);
 		} else if (!strcmp(t, "progress")) {
 			const char *label = str_of(it, "label");
 			long long pm = v_map_get(it, "permille")->u.i;
@@ -739,14 +760,14 @@ static void paint_script(struct card *c, int ci, struct rect in)
 			double bh = wbtn_h();
 			if (y + bh > body.y + body.h + 4) /* the clip's room below */
 				break; /* a button shows whole or not at all (Arrange's smaller cards) */
-			const char *label = str_of(it, "label"), *icon = str_of(it, "icon");
+			const char *label = said(c, str_of(it, "label")), *icon = str_of(it, "icon");
 			double lw = ui_text_w(&G, &v->titleFont, label, NULL);
 			double bw = tap(12 + (icon ? 26 : 0) + lw + 12);
 			if (bw > cw)
 				bw = cw;
 			/* an app that isn't installed: the button shows, greyed, says so, and does nothing */
 			bool off = !action_available(v_map_get(it, "action"));
-			const char *why = "Not installed";
+			const char *why = _("Not installed");
 			double ww = off ? 8 + ui_text_w(&G, &lf, why, NULL) : 0;
 			if (bw + ww > cw)
 				bw = cw - ww > 0 ? cw - ww : cw;
@@ -836,7 +857,7 @@ static const char *item_title(const void *item, void *ud)
 {
 	static char nb[128];
 	int ci = conf_find(&H->conf, (const char *)((const UiFlexNode *)item)->item);
-	return ci >= 0 ? card_name(H, &H->cards[ci], nb, sizeof nb) : "Missing widget";
+	return ci >= 0 ? card_name(H, &H->cards[ci], nb, sizeof nb) : _("Missing widget");
 }
 
 /* the tag's settings control only for a widget that has a settings sheet */
@@ -850,12 +871,17 @@ static int item_options(const void *item, void *ud)
 static void words_setup(void)
 {
 	WORDS = ui_flex_words_default;
-	WORDS.add = "Add widget";
+	WORDS.add = _("Add widget");
+	WORDS.remove = _("Remove"), WORDS.turned = _("Turned"), WORDS.upright = _("Upright"), WORDS.close = _("Close");
+	WORDS.note_empty = _("empty: Add widget puts the first one in");
+	WORDS.note_drop = _("release over a widget\xe2\x80\x99s edge to put it there");
+	WORDS.note_gap = _("release to set the sizes where the divider is");
+	WORDS.note_turned = _("previewing turned");
+	WORDS.fit = _("These widgets need %.0f px more than the page has%s.");
+	WORDS.fit_turned = _(" when the screen is turned");
 	WORDS.note_idle = "";
-	WORDS.empty = "This page is empty: Add widget puts the first one here.";
-	WORDS.fit_sub = "Every widget keeps its smallest size, so this page can\xe2\x80\x99t be kept like this: remove a widget or put two side by side.";
-	
-	
+	WORDS.empty = _("This page is empty: Add widget puts the first one here.");
+	WORDS.fit_sub = _("Every widget keeps its smallest size, so this page can\xe2\x80\x99t be kept like this: remove a widget or put two side by side.");
 }
 
 /* the message that another page doesn't fit (the page shown says its own, FR-031) */
@@ -867,8 +893,9 @@ static const char *other_notice(char *buf, size_t len)
 			return ar->notice;
 		return NULL;
 	}
-	snprintf(buf, len, "Page %d doesn't fit: %s, its widgets need %.0f px more.", ar->bad_page + 1,
-		 ar->bad_turned ? (H->W > H->H ? "upright" : "turned") : (H->W > H->H ? "turned" : "upright"), ar->bad_deficit);
+	snprintf(buf, len, ar->bad_turned == (H->W > H->H) ? _("Page %d doesn't fit upright: its widgets need %.0f px more.")
+							   : _("Page %d doesn't fit turned: its widgets need %.0f px more."),
+		 ar->bad_page + 1, ar->bad_deficit);
 	return buf;
 }
 
@@ -1009,22 +1036,22 @@ static void refresh_text(const struct manifest *m, char *out, size_t len)
 	if (m->every_s) {
 		long s = m->every_s;
 		if (s % 86400 == 0)
-			snprintf(every, sizeof every, s == 86400 ? "every day" : "every %ld days", s / 86400);
+			snprintf(every, sizeof every, P_(s / 86400, "every day", "every %ld days"), s / 86400);
 		else if (s % 3600 == 0)
-			snprintf(every, sizeof every, s == 3600 ? "every hour" : "every %ld hours", s / 3600);
+			snprintf(every, sizeof every, P_(s / 3600, "every hour", "every %ld hours"), s / 3600);
 		else if (s < 3600)
-			snprintf(every, sizeof every, "every %ld minutes", s / 60);
+			snprintf(every, sizeof every, _("every %ld minutes"), s / 60);
 		else
-			snprintf(every, sizeof every, "every %ld h %ld min", s / 3600, s % 3600 / 60);
+			snprintf(every, sizeof every, _("every %ld h %ld min"), s / 3600, s % 3600 / 60);
 	}
 	if (m->on_change && every[0])
-		snprintf(out, len, "when its files change and %s", every);
+		snprintf(out, len, _("when its files change and %s"), every);
 	else if (m->on_change)
-		snprintf(out, len, "when its files change");
+		snprintf(out, len, "%s", _("when its files change"));
 	else if (every[0])
 		snprintf(out, len, "%s", every);
 	else
-		snprintf(out, len, "when Home appears");
+		snprintf(out, len, "%s", _("when Home appears"));
 }
 
 static bool on_home(const char *ref)
@@ -1045,9 +1072,9 @@ struct gtile {
 };
 
 static const char *const GROUPS[3][2] = {
-	{ "Built in", "Home's own widgets, shipped with Home" },
-	{ "From your apps", "Widgets apps bring, and modules installed with them" },
-	{ "Your widgets", "Script widgets in your own folder" },
+	{ N_("Built in"), N_("Home's own widgets, shipped with Home") },
+	{ N_("From your apps"), N_("Widgets apps bring, and modules installed with them") },
+	{ N_("Your widgets"), N_("Script widgets in your own folder") },
 };
 
 static int gallery_tiles(struct gtile *t, int max)
@@ -1062,17 +1089,17 @@ static int gallery_tiles(struct gtile *t, int max)
 		if (!mo->ok) {
 			g->icon = "error";
 			g->broken = true;
-			snprintf(g->name, sizeof g->name, "%s", mo->m.name ? mo->m.name : strchr(mo->ref, '/') + 1);
-			snprintf(g->shows, sizeof g->shows, "can't be added: %s", mo->err);
+			snprintf(g->name, sizeof g->name, "%s", mo->m.name ? (g->group ? mo->m.name : tr(mo->m.name)) : strchr(mo->ref, '/') + 1);
+			snprintf(g->shows, sizeof g->shows, _("can't be added: %s"), mo->err);
 			continue;
 		}
 		struct wsizes z;
 		manifest_sizes(&mo->m, true, &z);
 		g->icon = mo->m.icon;
 		g->has = !mo->m.multiple && on_home(mo->ref);
-		snprintf(g->name, sizeof g->name, "%s", mo->m.name);
-		snprintf(g->shows, sizeof g->shows, "%s", mo->m.description ? mo->m.description : "");
-		snprintf(g->size, sizeof g->size, "smallest %d \xc3\x97 %d \xc2\xb7 prefers %d wide", z.min_w, z.min_h, z.pref_w);
+		snprintf(g->name, sizeof g->name, "%s", g->group ? mo->m.name : tr(mo->m.name));
+		snprintf(g->shows, sizeof g->shows, "%s", !mo->m.description ? "" : g->group ? mo->m.description : tr(mo->m.description));
+		snprintf(g->size, sizeof g->size, _("smallest %d \xc3\x97 %d \xc2\xb7 prefers %d wide"), z.min_w, z.min_h, z.pref_w);
 	}
 	for (size_t e = 0; e < H->cat.n && n < max; e++, n++) {
 		const struct catalog_entry *ce = &H->cat.e[e];
@@ -1085,7 +1112,7 @@ static int gallery_tiles(struct gtile *t, int max)
 			g->icon = "error";
 			g->broken = true;
 			snprintf(g->name, sizeof g->name, "%s", id);
-			snprintf(g->shows, sizeof g->shows, "can't be added: %s", ce->err);
+			snprintf(g->shows, sizeof g->shows, _("can't be added: %s"), ce->err);
 			continue;
 		}
 		const struct manifest *m = &ce->m;
@@ -1093,15 +1120,17 @@ static int gallery_tiles(struct gtile *t, int max)
 		manifest_sizes(m, false, &z);
 		char when[96];
 		refresh_text(m, when, sizeof when);
-		const char *ds = m->description ? m->description : "";
+		const char *ds = !m->description ? "" : g->group ? m->description : tr(m->description);
 		int dl = (int)strlen(ds);
 		if (dl > 0 && ds[dl - 1] == '.')
 			dl--;
 		g->icon = m->icon;
 		g->has = on_home(ce->ref);
-		snprintf(g->name, sizeof g->name, "%s", m->name);
-		snprintf(g->shows, sizeof g->shows, "%.*s%srefreshes %s", dl, ds, dl ? " \xc2\xb7 " : "", when);
-		snprintf(g->size, sizeof g->size, "smallest %d \xc3\x97 %d \xc2\xb7 prefers %d wide", z.min_w, z.min_h, z.pref_w);
+		snprintf(g->name, sizeof g->name, "%s", g->group ? m->name : tr(m->name));
+		int at = snprintf(g->shows, sizeof g->shows, "%.*s%s", dl, ds, dl ? " \xc2\xb7 " : "");
+		if (at < (int)sizeof g->shows)
+			snprintf(g->shows + at, sizeof g->shows - at, _("refreshes %s"), when);
+		snprintf(g->size, sizeof g->size, _("smallest %d \xc3\x97 %d \xc2\xb7 prefers %d wide"), z.min_w, z.min_h, z.pref_w);
 	}
 	/* by group, then as listed */
 	for (int a = 1; a < n; a++)
@@ -1116,20 +1145,20 @@ static int gallery_tiles(struct gtile *t, int max)
 static int menu_rows(struct srow *rows, const struct app *a, bool fav)
 {
 	static const struct { const char *icon, *name, *sub; enum act act; } m[4] = {
-		{ "add_to_queue", "Open on a new screen", "The same as a tap", A_MENU_NEW },
-		{ "splitscreen", "Open on this screen", "Beside the apps already there; not when it has four", A_MENU_HERE },
-		{ "star", "", "Favourite apps shows them in your order", A_MENU_FAV },
-		{ "tune", "Configure", "", A_MENU_CONF },
+		{ "add_to_queue", N_("Open on a new screen"), N_("The same as a tap"), A_MENU_NEW },
+		{ "splitscreen", N_("Open on this screen"), N_("Beside the apps already there; not when it has four"), A_MENU_HERE },
+		{ "star", "", N_("Favourite apps shows them in your order"), A_MENU_FAV },
+		{ "tune", N_("Configure"), "", A_MENU_CONF },
 	};
 	for (int i = 0; i < 4; i++) {
 		struct srow *r = &rows[i];
 		memset(r, 0, sizeof *r);
 		r->icon = i == 2 && !fav ? "star_outline" : m[i].icon;
-		snprintf(r->name, sizeof r->name, "%s", i == 2 ? (fav ? "Remove from favourites" : "Add to favourites") : m[i].name);
+		snprintf(r->name, sizeof r->name, "%s", i == 2 ? (fav ? _("Remove from favourites") : _("Add to favourites")) : tr(m[i].name));
 		if (i == 3)
-			snprintf(r->sub, sizeof r->sub, "Settings › Apps › %s", a ? a->name : H->menu_app);
+			snprintf(r->sub, sizeof r->sub, _("Settings › Apps › %s"), a ? a->name : H->menu_app);
 		else
-			snprintf(r->sub, sizeof r->sub, "%s", m[i].sub);
+			snprintf(r->sub, sizeof r->sub, "%s", tr(m[i].sub));
 		r->btn_icon = "arrow_forward";
 		r->act = m[i].act;
 	}
@@ -1137,7 +1166,7 @@ static int menu_rows(struct srow *rows, const struct app *a, bool fav)
 }
 
 /* the settings sheet: the settings script's description as rows and notes */
-static int settings_rows(struct srow *rows, int max, const struct value *d, char *title, size_t tlen,
+static int settings_rows(const struct card *c, struct srow *rows, int max, const struct value *d, char *title, size_t tlen,
 			 char notes[][300], int *nnotes)
 {
 	int n = 0;
@@ -1146,7 +1175,7 @@ static int settings_rows(struct srow *rows, int max, const struct value *d, char
 		const struct value *it = d->u.a.v[i];
 		const char *t = str_of(it, "t");
 		if (!strcmp(t, "title")) {
-			snprintf(title, tlen, "%s", str_of(it, "text"));
+			snprintf(title, tlen, "%s", said(c, str_of(it, "text")));
 		} else if (!strcmp(t, "list")) {
 			const struct value *rs = v_map_get(it, "rows");
 			for (size_t k = 0; rs && k < rs->u.a.n && n < max; k++) {
@@ -1155,9 +1184,14 @@ static int settings_rows(struct srow *rows, int max, const struct value *d, char
 				memset(r, 0, sizeof *r);
 				bool sel = v_map_get(row, "selected") != NULL, act = v_map_get(row, "action") != NULL;
 				r->icon = act || sel ? (sel ? "radio_button_checked" : "radio_button_unchecked") : NULL;
-				const char *lb = str_of(row, "label");
-				snprintf(r->name, sizeof r->name, "%s", lb ? lb : "");
-				snprintf(r->sub, sizeof r->sub, "%s", str_of(row, "meta") ? str_of(row, "meta") : "");
+				/* (App category's: a category and "12 apps") */
+				const char *lb = str_of(row, "label"), *me = str_of(row, "meta");
+				int apps = 0, end = 0;
+				snprintf(r->name, sizeof r->name, "%s", !lb ? "" : ours(c) ? tr(lb) : lb);
+				if (me && ours(c) && sscanf(me, "%d app%n", &apps, &end) == 1 && end)
+					snprintf(r->sub, sizeof r->sub, P_(apps, "%d app", "%d apps"), apps);
+				else
+					snprintf(r->sub, sizeof r->sub, "%s", me ? me : "");
 				r->act = act ? A_SET_ROW : A_NONE;
 				r->a = (int)i;
 				r->b = (int)k;
@@ -1173,7 +1207,7 @@ static int settings_rows(struct srow *rows, int max, const struct value *d, char
 			r->a = (int)i;
 			r->act_on_button = true;
 		} else if ((!strcmp(t, "text") || !strcmp(t, "meta")) && *nnotes < 4) {
-			snprintf(notes[(*nnotes)++], 300, "%s", str_of(it, "text"));
+			snprintf(notes[(*nnotes)++], 300, "%s", said(c, str_of(it, "text")));
 		} else if (!strcmp(t, "progress") && *nnotes < 4) {
 			const char *l = str_of(it, "label");
 			snprintf(notes[(*nnotes)++], 300, "%s", l ? l : "");
@@ -1196,19 +1230,19 @@ static void paint_bottom_sheet(void)
 	struct gtile tiles[CATALOG_MAX + 16];
 	int nt = 0;
 	if (gal) {
-		snprintf(title, sizeof title, "Add widget");
-		snprintf(lead, sizeof lead, "Each widget needs at least its smallest size; Home says so if the page can't give it. "
-					     "It joins the selected widget's row or column.");
+		snprintf(title, sizeof title, "%s", _("Add widget"));
+		snprintf(lead, sizeof lead, "%s", _("Each widget needs at least its smallest size; Home says so if the page can't give it. "
+					     "It joins the selected widget's row or column."));
 		nt = gallery_tiles(tiles, CATALOG_MAX + 16);
 	} else {
 		struct card *c = &H->cards[H->sheet_card];
 		char nb[128];
-		snprintf(title, sizeof title, "%s \xc2\xb7 settings", card_name(H, c, nb, sizeof nb));
+		snprintf(title, sizeof title, _("%s \xc2\xb7 settings"), card_name(H, c, nb, sizeof nb));
 		source_label(c, lead, sizeof lead);
 		char t2[160];
-		nrows = settings_rows(rows, CATALOG_MAX + 8, c->edit_desc, t2, sizeof t2, notes, &nnotes);
+		nrows = settings_rows(c, rows, CATALOG_MAX + 8, c->edit_desc, t2, sizeof t2, notes, &nnotes);
 		if (!c->edit_desc && c->fail[0])
-			snprintf(notes[nnotes++], 300, "Couldn't show the settings: %s", c->fail);
+			snprintf(notes[nnotes++], 300, _("Couldn't show the settings: %s"), c->fail);
 	}
 	/* everything outside closes the sheet; the sheet itself takes its taps */
 	hit_add((struct rect){ 0, 0, H->W, H->H }, A_SHEET_OUTSIDE, -1, 0, NULL, false, 0);
@@ -1313,8 +1347,8 @@ static void paint_bottom_sheet(void)
 		const struct line *ln = &lines[li];
 		if (ln->a < 0) {
 			UiFont gh = fpx(&v->lbl, 12);
-			ui_text(&G, &v->lbl, GROUPS[ln->group][0], 16, y + 8, 0, W - 32, INK, NULL);
-			ui_text(&G, &tf, GROUPS[ln->group][1], 16, y + 8 + text_h(&v->lbl) + 2, 0, W - 32, SUB, NULL);
+			ui_text(&G, &v->lbl, tr(GROUPS[ln->group][0]), 16, y + 8, 0, W - 32, INK, NULL);
+			ui_text(&G, &tf, tr(GROUPS[ln->group][1]), 16, y + 8 + text_h(&v->lbl) + 2, 0, W - 32, SUB, NULL);
 			(void)gh;
 			y += ln->h;
 			continue;
@@ -1365,7 +1399,7 @@ static void paint_sheet(void)
 		bool fav = home_is_fav(H, H->menu_app);
 		nrows = menu_rows(rows, a, fav);
 		snprintf(title, sizeof title, "%s", a ? a->name : H->menu_app);
-		snprintf(sub, sizeof sub, "%s%s%s", fav ? "Favourite" : "App", a && a->origin[0] ? " · " : "", a ? a->origin : "");
+		snprintf(sub, sizeof sub, "%s%s%s", fav ? _("Favourite") : _("App"), a && a->origin[0] ? " · " : "", a ? a->origin : "");
 		icon = a ? cat_icon(a->cat) : "apps";
 		app_icon = a && a->icon[0] ? a->icon : NULL;
 	}
@@ -1474,7 +1508,7 @@ static void paint_discard(void)
 	const UiVoice *v = H->v;
 	double w = H->W - 2 * PAD_X > 520 ? 520 : H->W - 2 * PAD_X, d = touch();
 	UiFont tf = fpx(&v->titleFont, 18), sf = fpx(&v->dateFont, 14);
-	const char *q = "Discard the changes?", *sub = "The page goes back to how it was when you opened Arrange.";
+	const char *q = _("Discard the changes?"), *sub = _("The page goes back to how it was when you opened Arrange.");
 	double sh = ui_text_wrap(&G, &sf, sub, 0, 0, w - 32, 3, 1.4, 0);
 	double h = 16 + text_h(&tf) + 8 + sh + 16 + d + 16, x = (H->W - w) / 2, y = (H->H - h) / 2;
 	hit_add((struct rect){ 0, 0, H->W, H->H }, A_NONE, 0, 0, NULL, false, 0); /* modal */
@@ -1484,8 +1518,8 @@ static void paint_discard(void)
 	ui_text(&G, &tf, q, x + 16, y + 16, 0, w - 32, INK, NULL);
 	ui_text_wrap(&G, &sf, sub, x + 16, y + 16 + text_h(&tf) + 8, w - 32, 3, 1.4, SUB);
 	double by = y + h - 16 - d, xr = x + w - 16;
-	xr -= fbtn(xr, by, "Discard changes", NULL, 1, HO_DISCARD, 0, 2) + 8;
-	fbtn(xr, by, "Keep editing", NULL, 0, UI_FLEX_CLOSE, 0, 2);
+	xr -= fbtn(xr, by, _("Discard changes"), NULL, 1, HO_DISCARD, 0, 2) + 8;
+	fbtn(xr, by, _("Keep editing"), NULL, 0, UI_FLEX_CLOSE, 0, 2);
 }
 
 /* ---- the scene ------------------------------------------------------------------------ */

@@ -20,13 +20,13 @@ MODULE_ABI := 1.1
 DESTDIR ?=
 
 O := out
-CORE := value toml manifest desc broker sched conf catalog places term
+CORE := i18n value toml manifest desc broker sched conf catalog places term
 CORE_OBJ := $(CORE:%=$(O)/%.o)
 # the sandbox; tests link a build of the child with test-only payloads
 SANDBOX := zygote seccomp run
 SANDBOX_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child.o
 SANDBOX_TEST_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child-hooks.o
-TESTS := value manifest desc sched conf catalog places sandbox module term winsize
+TESTS := i18n value manifest desc sched conf catalog places sandbox module term winsize
 
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
 SCREEN := apps core scene arrange images frames modreg modhost
@@ -63,10 +63,10 @@ MOD_SO := $(foreach m,$(MODS),$(O)/modules/home/$(word 1,$(subst :, ,$(m)))/modu
 MOD_CFLAGS := -fPIC -fvisibility=hidden -shared -Wl,-z,defs
 
 define MODRULE
-$(O)/modules/home/$(1)/module.so: modules/launchers.c modules/home/$(1)/widget.toml include/glassine-home/module.h $(UI_DEP) | $(O)
+$(O)/modules/home/$(1)/module.so: modules/launchers.c src/i18n.c src/i18n.h modules/home/$(1)/widget.toml include/glassine-home/module.h $(UI_DEP) | $(O)
 	mkdir -p $(O)/modules/home/$(1)
 	cp modules/home/$(1)/* $(O)/modules/home/$(1)/
-	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DLAUNCH_MODE=$(2) $$(SCREEN_CFLAGS) -o $$@ modules/launchers.c $$(SCREEN_LIBS) -lm $(UI_RPATH)
+	$(CC) $(CFLAGS) $(MOD_CFLAGS) -DLAUNCH_MODE=$(2) $$(SCREEN_CFLAGS) -o $$@ modules/launchers.c src/i18n.c $$(SCREEN_LIBS) -lm $(UI_RPATH)
 endef
 $(foreach m,$(MODS),$(eval $(call MODRULE,$(word 1,$(subst :, ,$(m))),$(word 2,$(subst :, ,$(m))))))
 
@@ -164,6 +164,10 @@ $(O)/test_home: test/test_home.c $(MOD_SO) $(SCREEN_OBJ) $(CORE_OBJ) $(SANDBOX_O
 $(O)/test_module: test/test_module.c $(TESTMOD_SO) $(O)/modreg.o $(CORE_OBJ) $(SANDBOX_TEST_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) $(SCREEN_CFLAGS) -o $@ $< $(O)/modreg.o $(CORE_OBJ) $(SANDBOX_TEST_OBJ) $(LUA_LIBS) $(LDLIBS) $(UI_RPATH)
 
+# (holds src/i18n.c itself)
+$(O)/test_i18n: test/test_i18n.c src/i18n.c src/i18n.h test/t.h | $(O)
+	$(CC) $(CFLAGS) -o $@ $<
+
 $(O)/test_%: test/test_%.c $(CORE_OBJ) $(SANDBOX_TEST_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) -o $@ $< $(CORE_OBJ) $(SANDBOX_TEST_OBJ) $(LUA_LIBS) $(LDLIBS)
 
@@ -172,10 +176,15 @@ $(O):
 
 # test_home renders every Home board into out/renders (see test/test_home.c)
 check: $(TESTS:%=$(O)/test_%) $(O)/test_home all $(HOME_TEST_BIN) check-thumb check-covers
+	python3 tools/i18n check
 	@set -e; for t in $(TESTS); do ./$(O)/test_$$t; done; sh test/reading.sh; sh test/resize.sh; sh test/scale.sh; sh test/seat-caps.sh; sh test/content.sh
 	@FONTCONFIG_FILE=$$(sh test/fonts.sh) ./$(O)/test_home
+	@# ... and in German: the same taps on the same things
+	@mkdir -p $(O)/renders-en && mv $(O)/renders/* $(O)/renders-en/ && FONTCONFIG_FILE=$$(sh test/fonts.sh) LANG=de_DE.UTF-8 GLASSINE_LOCALEDIR=$(CURDIR)/$(O)/locale ./$(O)/test_home && \
+	    mkdir -p $(O)/renders-de && mv $(O)/renders/* $(O)/renders-de/ && mv $(O)/renders-en/* $(O)/renders/
 
 install: all
+	python3 tools/i18n compile $(DESTDIR)$(PREFIX)/share/locale
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/glassine-home/widgets \
 	    $(DESTDIR)$(PREFIX)/lib/glassine-home/modules
 	install -m 755 $(O)/glassine-home-run $(DESTDIR)$(PREFIX)/bin/

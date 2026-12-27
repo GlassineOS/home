@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "home.h"
+#include "i18n.h"
 #include "manifest.h"
 
 #define MAX_PAGES 16
@@ -341,7 +342,7 @@ static bool add_widget(struct home *h, int row)
 	if (!ui_flex_add(&ar->a, it)) {
 		ui_flex_node_free(it);
 		conf_remove_instance(&h->conf, (size_t)k);
-		snprintf(ar->notice, sizeof ar->notice, "This page holds no more widgets.");
+		snprintf(ar->notice, sizeof ar->notice, "%s", _("This page holds no more widgets."));
 		return false;
 	}
 	ar->a.dirty = 1;
@@ -372,7 +373,7 @@ static void new_page(struct home *h)
 {
 	struct arrange *ar = AR(h);
 	if (ar->npages >= MAX_PAGES) {
-		snprintf(ar->notice, sizeof ar->notice, "That is as many pages as Home has.");
+		snprintf(ar->notice, sizeof ar->notice, "%s", _("That is as many pages as Home has."));
 		return;
 	}
 	ar->root[h->page] = ar->plain.root;
@@ -412,7 +413,7 @@ bool arrange_act(struct home *h, int op, int arg)
 			int ci = arrange_selected(h);
 			char nb[128];
 			if (ci >= 0)
-				snprintf(ar->notice, sizeof ar->notice, "Removed %s.", card_name(h, &h->cards[ci], nb, sizeof nb));
+				snprintf(ar->notice, sizeof ar->notice, _("Removed %s."), card_name(h, &h->cards[ci], nb, sizeof nb));
 		}
 		bool r = ui_flex_act(&ar->a, op, arg) != 0;
 		if (r && op != UI_FLEX_TURN) {

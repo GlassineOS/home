@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "apps.h"
+#include "i18n.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -10,7 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static const char *const CATS[] = { "Education", "Games", "Internet", "Multimedia", "Office", "Reading", "System", NULL };
+static const char *const CATS[] = { N_("Education"), N_("Games"), N_("Internet"), N_("Multimedia"), N_("Office"), N_("Reading"), N_("System"), NULL };
 
 const char *const *apps_categories(void)
 {
@@ -103,6 +104,7 @@ static void load_one(struct apps *l, const char *dir, const char *fn)
 	snprintf(a.id, sizeof a.id, "%.*s", (int)(strlen(fn) - 8), fn);
 	char line[1024], cats[256] = "", exec[8] = "";
 	bool in = false, hide = false, isapp = false;
+	int named = 0; /* how well the name fits the language */
 	while (fgets(line, sizeof line, f)) {
 		line[strcspn(line, "\r\n")] = 0;
 		if (line[0] == '[') {
@@ -113,9 +115,12 @@ static void load_one(struct apps *l, const char *dir, const char *fn)
 		if (!v)
 			continue;
 		*v++ = 0;
-		if (!strcmp(line, "Name"))
+		int fits = !strncmp(line, "Name", 4) ? i18n_fits(line + 4) : 0;
+		if (fits > named) {
 			snprintf(a.name, sizeof a.name, "%s", v);
-		else if (!strcmp(line, "Icon"))
+			named = fits;
+		}
+		if (!strcmp(line, "Icon"))
 			snprintf(a.icon, sizeof a.icon, "%s", v);
 		else if (!strcmp(line, "Exec"))
 			snprintf(exec, sizeof exec, "%s", v);
