@@ -93,6 +93,31 @@ static bool desktop_listed(const char *list)
 	return false;
 }
 
+/* what stays out of the drawer though its desktop file doesn't say so: the ids in the
+ * shell's list, the device's and the person's (GlassineOS/shell, grid-hidden) */
+static bool listed_hidden(const char *id)
+{
+	const char *home = getenv("HOME");
+	char p[3][1024];
+	snprintf(p[0], sizeof p[0], "/usr/share/glassine/grid-hidden");
+	snprintf(p[1], sizeof p[1], "/etc/glassine/grid-hidden");
+	snprintf(p[2], sizeof p[2], "%s/.config/glassine/grid-hidden", home ? home : "");
+	for (int i = 0; i < 3; i++) {
+		FILE *f = fopen(p[i], "re");
+		char line[256];
+		bool hit = false;
+		while (f && !hit && fgets(line, sizeof line, f)) {
+			line[strcspn(line, "\r\n")] = 0;
+			hit = line[0] && line[0] != '#' && !strcmp(line, id);
+		}
+		if (f)
+			fclose(f);
+		if (hit)
+			return true;
+	}
+	return false;
+}
+
 static void load_one(struct apps *l, const char *dir, const char *fn)
 {
 	char p[2200];
@@ -136,7 +161,7 @@ static void load_one(struct apps *l, const char *dir, const char *fn)
 			hide |= desktop_listed(v);
 	}
 	fclose(f);
-	if (!isapp || hide || !a.name[0] || !exec[0])
+	if (!isapp || hide || !a.name[0] || !exec[0] || listed_hidden(a.id))
 		return;
 	for (size_t i = 0; i < l->n; i++)
 		if (!strcmp(l->a[i].id, a.id))

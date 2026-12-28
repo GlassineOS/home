@@ -2,7 +2,10 @@
 /*
  * The apps Home's app widgets show: the desktop files of the XDG application
  * directories ($XDG_DATA_HOME, then each of $XDG_DATA_DIRS; Flatpak's exports are
- * among them), Type=Application, not NoDisplay/Hidden, shown in the current desktop.
+ * among them), Type=Application, not NoDisplay/Hidden, shown in the current desktop
+ * and not named in a grid-hidden list: programs that are no apps to open, such as a
+ * terminal's server (/usr/share/glassine/ from GlassineOS/shell, /etc/glassine/ the
+ * device's, ~/.config/glassine/ the person's).
  * A desktop id found twice keeps the first (the user's own wins).
  *
  * Categories follow the shell's drawer: the freedesktop Categories map onto Reading,

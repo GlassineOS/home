@@ -26,7 +26,7 @@ CORE_OBJ := $(CORE:%=$(O)/%.o)
 SANDBOX := zygote seccomp run
 SANDBOX_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child.o
 SANDBOX_TEST_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child-hooks.o
-TESTS := i18n value manifest desc sched conf catalog places sandbox module term winsize
+TESTS := i18n apps value manifest desc sched conf catalog places sandbox module term winsize
 
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
 SCREEN := apps core scene arrange images frames modreg modhost
