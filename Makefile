@@ -26,7 +26,7 @@ CORE_OBJ := $(CORE:%=$(O)/%.o)
 SANDBOX := zygote seccomp run
 SANDBOX_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child.o
 SANDBOX_TEST_OBJ := $(SANDBOX:%=$(O)/%.o) $(O)/child-hooks.o
-TESTS := i18n value manifest desc sched conf catalog places sandbox module term winsize
+TESTS := i18n apps value manifest desc sched conf catalog places sandbox module term winsize
 
 # the screen: model, scene, images (drawn with GlassineOS/ui), and the frames wl.c commits
 SCREEN := apps core scene arrange images frames modreg modhost
@@ -167,6 +167,9 @@ $(O)/test_module: test/test_module.c $(TESTMOD_SO) $(O)/modreg.o $(CORE_OBJ) $(S
 # (holds src/i18n.c itself)
 $(O)/test_i18n: test/test_i18n.c src/i18n.c src/i18n.h test/t.h | $(O)
 	$(CC) $(CFLAGS) -o $@ $<
+
+$(O)/test_apps: test/test_apps.c $(O)/apps.o $(CORE_OBJ) $(SANDBOX_TEST_OBJ) test/t.h | $(O)
+	$(CC) $(CFLAGS) $(LUA_CFLAGS) -o $@ $< $(O)/apps.o $(CORE_OBJ) $(SANDBOX_TEST_OBJ) $(LUA_LIBS) $(LDLIBS)
 
 $(O)/test_%: test/test_%.c $(CORE_OBJ) $(SANDBOX_TEST_OBJ) test/t.h | $(O)
 	$(CC) $(CFLAGS) $(LUA_CFLAGS) -o $@ $< $(CORE_OBJ) $(SANDBOX_TEST_OBJ) $(LUA_LIBS) $(LDLIBS)
